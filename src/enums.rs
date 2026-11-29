@@ -485,6 +485,7 @@ pub enum AbilityConditionID {
     LethalDamage = 13,
     StatusAbnormalityApplication = 14,
     TargetHpAtOrBelowThresholdNormalAttack = 15,
+    AllyIncapacitated = 16,
 }
 impl TryFrom<u32> for AbilityConditionID {
     type Error = Error;
@@ -506,6 +507,7 @@ impl TryFrom<u32> for AbilityConditionID {
             13 => Ok(Self::LethalDamage),
             14 => Ok(Self::StatusAbnormalityApplication),
             15 => Ok(Self::TargetHpAtOrBelowThresholdNormalAttack),
+            16 => Ok(Self::AllyIncapacitated),
             _ => Err(Error::InvalidValue("AbilityConditionID")),
         }
     }

@@ -61,6 +61,7 @@ pub fn prepare_character(
                 ability_id,
                 activation_count: 0,
                 activated_this_turn: false,
+                ally_ko_stack_count: 0,
             })
             .collect(),
         owner_player_id,

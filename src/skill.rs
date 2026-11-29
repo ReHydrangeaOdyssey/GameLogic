@@ -31,13 +31,14 @@ pub fn attack_damage(
     skill: &SkillMasterData,
     attack: f32,
     defense: f32,
-    fixed_increase: f32,
+    fixed_multiplier: f32,
     random: &mut Random,
 ) -> f32 {
     match skill.damage_value_type {
         // Fixed attacks consume no damage random value.
         SkillDamageValueType::Fixed => {
-            (skill.correction_value + fixed_increase).clamp(MIN_DAMAGE, MAX_NORMAL_DAMAGE)
+            // Fixed Skill value * Ability multiplier, then the fixed-damage clamp.
+            (skill.correction_value * fixed_multiplier).clamp(MIN_DAMAGE, MAX_NORMAL_DAMAGE)
         }
         // Rate: max((attack * skill correction - defense / 3) * random, 250), without a cap.
         SkillDamageValueType::Rate => ((attack * skill.correction_value

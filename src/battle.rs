@@ -135,6 +135,7 @@ impl<'a> Battle<'a> {
             for state in &mut c.character.ability_states {
                 state.activation_count = 0;
                 state.activated_this_turn = false;
+                state.ally_ko_stack_count = 0;
             }
             status_abnormality::update_buff_state(&mut c.character);
         }

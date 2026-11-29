@@ -89,9 +89,9 @@ impl Battle<'_> {
         {
             self.activate_effect(actor, AbilityEffectID::FixedDamageIncrease)
                 .map(|s| ability::correction(self.ability(actor, s)))
-                .unwrap_or(0.0)
+                .unwrap_or(1.0)
         } else {
-            0.0
+            1.0
         };
         if let Some(SkillMasterDataEffectData::RandomAttack(data)) = &skill.effect_data {
             for _ in 0..data.hit_count {

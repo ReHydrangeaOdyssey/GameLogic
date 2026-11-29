@@ -19,9 +19,11 @@ impl Battle<'_> {
 
     pub(super) fn roll(&mut self, i: usize, slot: usize) -> bool {
         self.eligible(i, slot)
-            && self
-                .random
-                .probability(self.ability(i, slot).activation_rate)
+            && (self.ability(i, slot).activation_condition.condition_id
+                == AbilityConditionID::BattleStart
+                || self
+                    .random
+                    .probability(self.ability(i, slot).activation_rate))
     }
 
     pub(super) fn mark(&mut self, i: usize, slot: usize) {
@@ -113,7 +115,25 @@ impl Battle<'_> {
             master.target,
             AbilityTarget::AllySingle | AbilityTarget::EnemySingle
         ) {
-            shuffle(&mut targets, &mut self.random);
+            if master.effect_id == AbilityEffectID::Heal
+                && master.target == AbilityTarget::AllySingle
+            {
+                targets.sort_by(|&a, &b| {
+                    let a_hp = &self.combatants[a].character.hp;
+                    let b_hp = &self.combatants[b].character.hp;
+                    // Ascending remaining HP ratio, absolute HP, then formation position.
+                    (a_hp.current_hp / a_hp.max_hp)
+                        .total_cmp(&(b_hp.current_hp / b_hp.max_hp))
+                        .then(a_hp.current_hp.total_cmp(&b_hp.current_hp))
+                        .then(
+                            self.combatants[a]
+                                .position
+                                .cmp(&self.combatants[b].position),
+                        )
+                });
+            } else {
+                shuffle(&mut targets, &mut self.random);
+            }
             targets.truncate(1);
         }
         for target in targets {
@@ -133,9 +153,9 @@ impl Battle<'_> {
                 Some(AbilityMasterDataEffectData::Correction(v))
                     if master.effect_id == AbilityEffectID::Heal =>
                 {
-                    // Ability recovery = min(max HP * (1 + correction), max HP).
+                    // Ability recovery = min(max HP * correction, max HP).
                     let hp = &mut self.combatants[target].character.hp;
-                    let amount = (hp.max_hp * (1.0 + v.correction_value)).min(hp.max_hp);
+                    let amount = (hp.max_hp * v.correction_value).min(hp.max_hp);
                     hp.heal(amount);
                     self.events.push(Event::Heal {
                         actor,
@@ -185,7 +205,30 @@ impl Battle<'_> {
     pub(super) fn incapacitated(&mut self, i: usize) {
         if !self.alive(i) && !self.death_processed[i] {
             self.death_processed[i] = true;
+            self.ally_incapacitated(i);
             self.evaluate_character(i, AbilityConditionID::Incapacitated, None);
+        }
+    }
+
+    fn ally_incapacitated(&mut self, fallen: usize) {
+        let side = self.combatants[fallen].side;
+        for holder in 0..self.combatants.len() {
+            if holder == fallen || !self.alive(holder) || self.combatants[holder].side != side {
+                continue;
+            }
+            for slot in 0..self.combatants[holder].character.ability_states.len() {
+                let master = self.ability(holder, slot);
+                if master.effect_id != AbilityEffectID::IncapacitatedAllyCountStatCorrection
+                    || master.activation_condition.condition_id
+                        != AbilityConditionID::AllyIncapacitated
+                {
+                    continue;
+                }
+                // One stack per confirmed ally KO; no roll and no per-turn suppression.
+                let state = &mut self.combatants[holder].character.ability_states[slot];
+                state.ally_ko_stack_count = state.ally_ko_stack_count.saturating_add(1);
+                self.mark(holder, slot);
+            }
         }
     }
 

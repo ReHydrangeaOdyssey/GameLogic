@@ -123,31 +123,20 @@ impl Battle<'_> {
                 buffs.defense_buff - buffs.defense_debuff,
             )
         };
-        let dead = self
-            .combatants
-            .iter()
-            .enumerate()
-            .filter(|(index, v)| {
-                *index != i && v.side == c.side && v.character.hp.current_hp == 0.0
-            })
-            .count();
         let mut ally_correction = 0.0;
         for (slot, state) in c.character.ability_states.iter().enumerate() {
-            if state.activation_count == 0 {
+            let master = self.ability(i, slot);
+            if master.effect_id != AbilityEffectID::IncapacitatedAllyCountStatCorrection {
                 continue;
             }
-            if let Some(AbilityMasterDataEffectData::IncapacitatedAllyCountStatCorrection(data)) =
-                &self.ability(i, slot).effect_data
-                && let Some(entry) = data
-                    .entries
-                    .iter()
-                    .find(|e| e.incapacitated_ally_count == dead as u32)
-            {
-                ally_correction += if attack { entry.attack } else { entry.defense };
+            if let Some(AbilityMasterDataEffectData::StatCorrection(data)) = &master.effect_data {
+                // Accumulated KO correction = confirmed event count * per-event correction.
+                ally_correction += state.ally_ko_stack_count as f32
+                    * if attack { data.attack } else { data.defense };
             }
         }
         let tactics = self.tactics_correction(i, if attack { Stat::Attack } else { Stat::Defense });
-        // Stat = max(base * (1+formation) * (1+buff-debuff) * (1+dead ally correction) * (1+tactics), 0).
+        // Stat = max(base * (1+formation) * (1+buff-debuff) * (1+KO stack correction) * (1+tactics), 0).
         (base * (1.0 + formation) * (1.0 + buff) * (1.0 + ally_correction) * (1.0 + tactics))
             .max(0.0)
     }

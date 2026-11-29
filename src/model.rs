@@ -31,6 +31,7 @@ pub struct AbilityBattleState {
     pub ability_id: u32,
     pub activation_count: u32,
     pub activated_this_turn: bool,
+    pub ally_ko_stack_count: u32,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharacterBattle {
