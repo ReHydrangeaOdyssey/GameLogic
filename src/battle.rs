@@ -86,11 +86,10 @@ pub struct Battle<'a> {
     pub(super) attack_queue: VecDeque<usize>,
     pub(super) wait_queue: VecDeque<usize>,
     pub(super) wait: Vec<u32>,
-    pub(super) effects: Vec<TacticsActiveEffectState>,
+    pub(super) effects: Vec<crate::tactics::packed::BattleEffect>,
     pub(super) events: Vec<Event>,
     pub(super) counter_used: bool,
     pub(super) death_processed: Vec<bool>,
-    pub(super) now: u64,
 }
 
 impl<'a> Battle<'a> {
@@ -99,12 +98,13 @@ impl<'a> Battle<'a> {
         mode: Mode,
         combatants: Vec<Combatant>,
         seed: u64,
-        effects: Vec<TacticsActiveEffectState>,
-        now: u64,
+        effects: Vec<crate::tactics::packed::BattleEffect>,
     ) -> Result<Self, Error> {
         validate_combatants(master, &combatants)?;
         for effect in &effects {
-            crate::tactics::validate_active(effect, master.tactics(effect.tactics_id)?)?;
+            if effect.side > DEFENDING_SIDE || !effect.effect_value.is_finite() {
+                return Err(Error::InvalidValue("resolved tactics effect"));
+            }
             let speed = if effect.effect_id == TacticsEffectID::SpeedCorrection {
                 effect.effect_value
             } else {
@@ -128,7 +128,6 @@ impl<'a> Battle<'a> {
             events: Vec::new(),
             counter_used: false,
             death_processed: vec![false; count],
-            now,
         };
         for c in &mut battle.combatants {
             c.character.skill_state.activation_count = 0;
@@ -139,7 +138,6 @@ impl<'a> Battle<'a> {
             }
             status_abnormality::update_buff_state(&mut c.character);
         }
-        crate::tactics::expire(&mut battle.effects, now);
         battle.evaluate_timing(AbilityConditionID::BattleStart, None);
         battle.initial_order();
         Ok(battle)
@@ -154,7 +152,7 @@ impl<'a> Battle<'a> {
     pub fn random_state(&self) -> u64 {
         self.random.state()
     }
-    pub fn tactics_effects(&self) -> &[TacticsActiveEffectState] {
+    pub fn tactics_effects(&self) -> &[crate::tactics::packed::BattleEffect] {
         &self.effects
     }
     pub fn pending_events(&self) -> &[Event] {

@@ -1,7 +1,7 @@
 use super::{Battle, Mode};
 use crate::{
     model::*,
-    tactics::{self, Binding, Series},
+    tactics::{self, Series},
 };
 
 #[derive(Clone, Copy)]
@@ -13,28 +13,8 @@ pub(super) enum Stat {
 }
 
 impl Battle<'_> {
-    pub(super) fn applies(&self, i: usize, effect: &TacticsActiveEffectState) -> bool {
-        if self.mode != Mode::GuildBattle || !tactics::is_active(effect, self.now) {
-            return false;
-        }
-        let c = &self.combatants[i];
-        let source_side = self
-            .combatants
-            .iter()
-            .find(|v| v.character.owner_player_id == effect.source_player_id)
-            .map(|v| v.side);
-        let opponent = source_side
-            .and_then(|side| self.combatants.iter().find(|v| v.side != side))
-            .map(|v| v.character.owner_player_id);
-        tactics::applies(
-            effect,
-            Binding {
-                player_id: c.character.owner_player_id,
-                guild_id: c.guild_id,
-                source_opponent_id: opponent,
-                castle_break: false,
-            },
-        )
+    pub(super) fn applies(&self, i: usize, effect: &tactics::packed::BattleEffect) -> bool {
+        self.mode == Mode::GuildBattle && self.combatants[i].side == effect.side
     }
 
     pub(super) fn trigger_active(&self, i: usize, trigger: TacticsBattleSpecialTrigger) -> bool {

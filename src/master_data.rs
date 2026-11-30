@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub struct MasterData {
+    tactics_table: crate::tactics::packed::Table,
     composite_skills: BTreeMap<u32, crate::composite_skill::CompositeSkill>,
     characters: BTreeMap<u32, CharacterMasterData>,
     skills: BTreeMap<u32, SkillMasterData>,
@@ -32,6 +33,7 @@ fn insert<T>(
 impl MasterData {
     pub fn new(data: ProcessedMasterData) -> Result<Self, Error> {
         let mut result = Self {
+            tactics_table: crate::tactics::packed::Table::new(&data.tactics)?,
             composite_skills: BTreeMap::new(),
             characters: BTreeMap::new(),
             skills: BTreeMap::new(),
@@ -82,6 +84,10 @@ impl MasterData {
             kind: "character",
             id,
         })
+    }
+
+    pub fn tactics_table(&self) -> &crate::tactics::packed::Table {
+        &self.tactics_table
     }
 
     pub fn with_composite_skills(
