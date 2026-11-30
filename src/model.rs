@@ -96,6 +96,8 @@ pub struct TacticsHpRecoveryData {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TacticsActiveEffectState {
     pub tactics_id: u32,
+    pub effect_index: u32,
+    pub stage: u32,
     pub effect_id: TacticsEffectID,
     pub target: TacticsTarget,
     pub effect_value: f32,

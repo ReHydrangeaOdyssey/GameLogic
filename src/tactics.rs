@@ -4,6 +4,7 @@ const BASE_TACTICS_STAGE: u32 = 1;
 const MICROSECONDS_PER_SECOND: u64 = 1_000_000;
 
 mod evaluation;
+pub mod packed;
 mod parameter;
 mod parameters;
 mod usage;
@@ -40,7 +41,10 @@ pub fn integrate(values: impl IntoIterator<Item = (Series, f32)>, speed: bool) -
 
 pub fn validate(master: &TacticsMasterData) -> Result<(), Error> {
     use TacticsEffectDataEffectData as D;
-    if master.effects.is_empty() {
+    if !(1..=u32::from(u16::MAX)).contains(&master.id)
+        || master.effects.is_empty()
+        || master.effects.len() > 256
+    {
         return Err(Error::InvalidValue("tactics effects"));
     }
     let mut resurrection = false;
@@ -193,6 +197,7 @@ pub fn validate_active(
     master: &TacticsMasterData,
 ) -> Result<(), Error> {
     if effect.tactics_id != master.id
+        || !(1..=MAX_TACTICS_STAGE).contains(&effect.stage)
         || effect.end_type != master.end_type
         || !effect.effect_value.is_finite()
         || !parameters::finite(&effect.battle_special.parameters)
@@ -200,7 +205,7 @@ pub fn validate_active(
     {
         return Err(Error::InvalidValue("active tactics effect"));
     }
-    let matches = master.effects.iter().any(|entry| {
+    let matches = master.effects.get(effect.effect_index as usize).is_some_and(|entry| {
         entry.effect_id == effect.effect_id && entry.target == effect.target
             && (entry.effect_id != TacticsEffectID::BattleSpecial
                 || matches!(&entry.effect_data, Some(TacticsEffectDataEffectData::BattleSpecial(v)) if v.special_type == effect.battle_special.special_type && v.trigger == effect.battle_special.trigger))
@@ -270,7 +275,11 @@ pub fn activate(
     active: &mut Vec<TacticsActiveEffectState>,
     source: Source,
     now: u64,
+    stage: u32,
 ) -> Result<(), Error> {
+    if !(1..=MAX_TACTICS_STAGE).contains(&stage) || effects.len() != master.effects.len() {
+        return Err(Error::InvalidValue("activation stage/effect count"));
+    }
     if master.end_type == TacticsEndType::OnActivation {
         return Ok(());
     }
@@ -301,29 +310,29 @@ pub fn activate(
             Some(TacticsEffectDataEffectData::BattleSpecial(v)) => (0.0, v.clone()),
             _ => return Err(Error::InvalidValue("persistent tactics effect")),
         };
-        if let Some(&i) = existing.get(index) {
-            next[i].effect_value += value;
-            parameters::add_scaled(
-                &mut next[i].battle_special.parameters,
-                &special.parameters,
-                1,
-            )?;
-        } else {
-            next.push(TacticsActiveEffectState {
-                tactics_id: master.id,
-                effect_id: effect.effect_id,
-                target: effect.target,
-                effect_value: value,
-                expires_at,
-                remaining_count: master.effect_count,
-                battle_special: special,
-                count_consume_trigger: master.count_consume_trigger,
-                end_type: master.end_type,
-                erase_consumed: false,
-                source_player_id: source.player_id,
-                source_guild_id: source.guild_id,
-            });
-        }
+        let previous = existing
+            .iter()
+            .map(|&i| &next[i])
+            .find(|e| e.effect_index == index as u32);
+        let lifetime = previous
+            .map(|e| (e.expires_at, e.remaining_count, e.erase_consumed))
+            .unwrap_or((expires_at, master.effect_count, false));
+        next.push(TacticsActiveEffectState {
+            tactics_id: master.id,
+            effect_index: index as u32,
+            stage,
+            effect_id: effect.effect_id,
+            target: effect.target,
+            effect_value: value,
+            expires_at: lifetime.0,
+            remaining_count: lifetime.1,
+            battle_special: special,
+            count_consume_trigger: master.count_consume_trigger,
+            end_type: master.end_type,
+            erase_consumed: lifetime.2,
+            source_player_id: source.player_id,
+            source_guild_id: source.guild_id,
+        });
     }
     *active = next;
     Ok(())
