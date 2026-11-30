@@ -10,6 +10,9 @@ mod allowed;
 use crate::{Error, model::*, pseudorandom::Random};
 
 pub fn validate(ability: &AbilityMasterData) -> Result<(), Error> {
+    if ability.id == 0 || ability.id == u32::MAX {
+        return Err(Error::InvalidValue("reserved Ability ID"));
+    }
     use AbilityEffectID as E;
     use AbilityMasterDataEffectData as D;
     crate::rate(ability.activation_rate)?;
