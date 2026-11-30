@@ -11,6 +11,7 @@ pub mod master_data;
 pub mod model;
 pub mod party_rank;
 pub mod pseudorandom;
+pub mod quest;
 pub mod skill;
 pub mod status_abnormality;
 pub mod tactics;
