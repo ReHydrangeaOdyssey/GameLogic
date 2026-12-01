@@ -7,6 +7,7 @@ const BATTLE_SIDES: [u8; 2] = [ATTACKING_SIDE, DEFENDING_SIDE];
 mod abilities;
 mod actions;
 mod order;
+mod skill_actions;
 mod tactical;
 
 use crate::{
