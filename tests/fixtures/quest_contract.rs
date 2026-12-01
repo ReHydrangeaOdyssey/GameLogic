@@ -53,11 +53,16 @@ pub fn random_and_combo_contract() {
     assert_eq!(random.next_u32(), 0);
     assert_eq!(random.state(), 10_481_999_410_520_546_993);
     let mut combo = Combo::default();
-    for _ in 0..31 {
-        combo.normal_ally_hit();
+    for expected in [
+        1.0_f32, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7,
+        2.8, 2.9, 3.0, 3.0,
+    ] {
+        assert_eq!(combo.normal_ally_hit().to_bits(), expected.to_bits());
     }
-    assert_eq!(combo.value(), 30);
-    assert_eq!(combo.multiplier().to_bits(), 4.0_f32.to_bits());
+    assert_eq!(combo.value(), 20);
+    combo.next_wave();
+    assert_eq!(combo.value(), 0);
+    combo.normal_ally_hit();
     combo.enemy_action_started();
     assert_eq!(combo.multiplier().to_bits(), 1.0_f32.to_bits());
 }
