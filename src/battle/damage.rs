@@ -1,12 +1,14 @@
-//! Common f32 damage equations. Integer-to-real PRNG mapping remains unspecified.
+//! Common f32 damage equations using the shared deterministic PRNG contract.
 use crate::{Error, nonnegative, pseudorandom::Random};
 
 pub const MAX_DAMAGE: f32 = 99_999.0;
 const MINIMUM_THRESHOLD: f32 = 300.0;
 const MINIMUM_BASE: f32 = 250.0;
 const MINIMUM_SPAN: f32 = 50.0;
+const DAMAGE_RANDOM_PRECISION: u32 = 10_000;
+const MINIMUM_EXTRA_CHOICES: u32 = 51;
 
-/// Supplied samples allow equation tests without inventing the production PRNG mapping.
+/// Explicit samples also allow isolated equation tests alongside production PRNG tests.
 pub trait Samples {
     fn unit(&mut self) -> Result<f32, Error>;
     fn minimum_offset(&mut self) -> Result<f32, Error>;
@@ -14,10 +16,12 @@ pub trait Samples {
 
 impl Samples for Random {
     fn unit(&mut self) -> Result<f32, Error> {
-        Err(Error::UnresolvedDamageRandom)
+        // u=next_bounded(10000)/10000; retain rejection sampling and f32 division.
+        Ok(self.next_bounded(DAMAGE_RANDOM_PRECISION) as f32 / DAMAGE_RANDOM_PRECISION as f32)
     }
     fn minimum_offset(&mut self) -> Result<f32, Error> {
-        Err(Error::UnresolvedDamageRandom)
+        // Inclusive integer offsets 0..=50, requested only below the 300 boundary.
+        Ok(self.next_bounded(MINIMUM_EXTRA_CHOICES) as f32)
     }
 }
 

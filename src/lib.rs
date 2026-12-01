@@ -27,7 +27,6 @@ pub enum Error {
     EmptyParty,
     ArithmeticOverflow,
     TacticsUnavailable,
-    UnresolvedDamageRandom,
     UnresolvedPoisonData,
     UnresolvedNumericSkillCode,
 }

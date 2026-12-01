@@ -9,7 +9,7 @@ use game_logic::{
 };
 
 #[test]
-fn unavailable_damage_does_not_commit_any_part_of_a_turn() {
+fn resolved_damage_advances_identical_battles_deterministically() {
     let master = MasterData::new(ProcessedMasterData {
         characters: vec![CharacterMasterData {
             id: 1,
@@ -51,11 +51,17 @@ fn unavailable_damage_does_not_commit_any_part_of_a_turn() {
         })
         .collect();
     let mut battle = Battle::new(&master, Mode::Arena, combatants, 42, vec![]).unwrap();
-    let before = format!("{battle:?}");
-    for _ in 0..2 {
-        assert_eq!(battle.step(), Err(Error::UnresolvedDamageRandom));
-        assert_eq!(format!("{battle:?}"), before);
-    }
+    let mut replay = battle.clone();
+    let turn = battle.step().unwrap().unwrap();
+    assert_eq!(replay.step().unwrap(), Some(turn));
+    assert_eq!(battle.turn_count(), 1);
+    assert_eq!(format!("{battle:?}"), format!("{replay:?}"));
+    assert!(
+        battle
+            .combatants()
+            .iter()
+            .any(|c| c.character.hp.current_hp < 1000.0)
+    );
 }
 
 #[test]

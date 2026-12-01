@@ -186,10 +186,59 @@ pub fn damage_contract() {
     assert_eq!(damage::weapon_affinity(108, 3).unwrap(), 1.0);
     assert!(damage::ignores_defense(233));
     assert!(!damage::ignores_defense(238));
-    let mut production = Random::from_state(42);
-    assert_eq!(
-        damage::normal(normal, &mut production),
-        Err(Error::UnresolvedDamageRandom)
-    );
-    assert_eq!(production.state(), 42);
+    damage_random_contract();
+}
+
+fn damage_random_contract() {
+    use game_logic::damage::{self, Normal};
+    // Independent PCG vectors include the rejected zero word at initial state 42.
+    let mut random = Random::from_state(42);
+    for (attack, bits, state) in [
+        (1000.0, 0x447dc2af, 4_159_066_171_780_167_020),
+        (100.0, 0x43858000, 11_628_791_489_956_661_374),
+        (1000.0, 0x447d82f1, 12_546_512_532_490_043_765),
+        (100.0, 0x43810000, 401_415_969_518_064_047),
+    ] {
+        let input = Normal {
+            attack,
+            defense: 0.0,
+            hp_bonus: 0.0,
+            multipliers: [1.0; 6],
+            tray: 1.0,
+            reduction: 0.0,
+        };
+        assert_eq!(damage::normal(input, &mut random).unwrap().to_bits(), bits);
+        assert_eq!(random.state(), state);
+    }
+    // Fixed seeds select the discrete 0, 5000 and 9999 endpoints of n/10000.
+    for (seed, u, state) in [
+        (3287, 0.0_f32, 13_720_005_451_587_025_864),
+        (12789, 0.5_f32, 14_603_640_297_586_788_886),
+        (25008, 0.9999_f32, 10_773_958_424_583_428_681),
+    ] {
+        let mut random = Random::new(seed);
+        let expected = 1.03_f32 - 0.06_f32 * u;
+        assert_eq!(
+            damage::multiplier(&mut random).unwrap().to_bits(),
+            expected.to_bits()
+        );
+        assert_eq!(random.state(), state);
+    }
+    for (seed, expected, state) in [
+        (11, 250.0_f32, 1_662_399_013_181_127_196),
+        (91, 300.0_f32, 13_038_406_599_302_271_724),
+    ] {
+        let mut random = Random::new(seed);
+        let before = random.state();
+        assert_eq!(damage::minimum_adjust(300.0, &mut random).unwrap(), 300.0);
+        assert_eq!(random.state(), before);
+        assert_eq!(
+            damage::minimum_adjust(199.0, &mut random).unwrap(),
+            expected
+        );
+        assert_eq!(random.state(), state);
+    }
+    let mut random = Random::new(91);
+    assert_eq!(damage::minimum_adjust(299.999, &mut random).unwrap(), 300.0);
+    assert_eq!(random.state(), 13_038_406_599_302_271_724);
 }
