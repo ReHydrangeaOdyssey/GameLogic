@@ -1,5 +1,5 @@
-pub mod damage;
-pub mod status_abnormality;
+mod calculation;
+pub use calculation::{damage, status_abnormality};
 pub const ATTACKING_SIDE: u8 = 0;
 pub const DEFENDING_SIDE: u8 = 1;
 const BATTLE_SIDES: [u8; 2] = [ATTACKING_SIDE, DEFENDING_SIDE];
