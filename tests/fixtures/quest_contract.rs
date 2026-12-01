@@ -180,7 +180,7 @@ pub fn damage_contract() {
         123.5
     );
     assert_eq!((samples.units, samples.minimums), before);
-    assert_eq!(damage::poison(2000.0, 50.0, 125.0).unwrap(), 125.0);
+    poison_contract();
     assert_eq!(damage::weapon_affinity(108, 1).unwrap(), 1.5);
     assert_eq!(damage::weapon_affinity(108, 2).unwrap(), 0.7);
     assert_eq!(damage::weapon_affinity(108, 3).unwrap(), 1.0);
@@ -241,4 +241,41 @@ fn damage_random_contract() {
     let mut random = Random::new(91);
     assert_eq!(damage::minimum_adjust(299.999, &mut random).unwrap(), 300.0);
     assert_eq!(random.state(), 13_038_406_599_302_271_724);
+}
+
+fn poison_contract() {
+    use game_logic::{damage, model::HitPoints};
+    for (max_hp, strength, expected) in [
+        (20_000.0, 50.0, 2_000.0_f32),
+        (20_000.0, 250.0, 5_000.0),
+        (20_000.0, 300.0, 6_000.0),
+        (100_000.0, 50.0, 5_000.0),
+        (100_000.0, 100.0, 5_000.0),
+        (100_000.0, 299.0, 5_000.0),
+        (100_000.0, 299.999, 5_000.0),
+        (100_000.0, 300.0, 10_000.0),
+        (100_000.0, f32::from_bits(300.0_f32.to_bits() + 1), 10_000.0),
+        (100_000.0, 1000.0, 10_000.0),
+        (19_996.0, 250.0, 4_999.0),
+        (20_004.0, 250.0, 5_000.0),
+        (9_999.0, 1000.0, 9_999.0),
+        (10_000.0, 1000.0, 10_000.0),
+        (10_001.0, 1000.0, 10_000.0),
+    ] {
+        assert_eq!(
+            damage::poison(max_hp, strength).unwrap().to_bits(),
+            expected.to_bits()
+        );
+    }
+    let mut hp = HitPoints {
+        max_hp: 2000.0,
+        current_hp: 600.5,
+    };
+    hp.damage(damage::poison(hp.max_hp, 100.25).unwrap());
+    assert_eq!(hp.current_hp, 400.0);
+    hp.damage(damage::poison(hp.max_hp, 1000.0).unwrap());
+    assert_eq!(hp.current_hp, 0.0);
+    for invalid in [f32::NAN, f32::INFINITY, -1.0] {
+        assert!(damage::poison(2000.0, invalid).is_err());
+    }
 }

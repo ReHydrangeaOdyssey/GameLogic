@@ -74,6 +74,13 @@ fn poison_requires_resolved_data_on_third_turn_without_partial_changes() {
         ..Default::default()
     };
     let mut random = Random::from_state(42);
+    let healthy = character.clone();
+    assert_eq!(
+        status_abnormality::end_turn(&mut character, &mut random),
+        Ok(false)
+    );
+    assert_eq!(character, healthy);
+    assert_eq!(random.state(), 42);
     status_abnormality::apply(&mut character, StatusAbnormalityID::Poison);
     for _ in 0..2 {
         assert_eq!(

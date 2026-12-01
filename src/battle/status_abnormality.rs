@@ -37,7 +37,7 @@ pub fn end_turn(
     character: &mut CharacterBattle,
     random: &mut Random,
 ) -> Result<bool, crate::Error> {
-    // The production poison effect and cap table are unresolved. Reject before any mutation.
+    // Poison strength acquisition and persistence remain unresolved. Reject before any mutation.
     if character.status_abnormalities.iter().any(|state| {
         state.status_id == StatusAbnormalityID::Poison
             && state.poison_cycle_turns >= POISON_INTERVAL_TURNS - 1
