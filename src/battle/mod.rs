@@ -1,3 +1,5 @@
+pub mod damage;
+pub mod status_abnormality;
 pub const ATTACKING_SIDE: u8 = 0;
 pub const DEFENDING_SIDE: u8 = 1;
 const BATTLE_SIDES: [u8; 2] = [ATTACKING_SIDE, DEFENDING_SIDE];
@@ -13,7 +15,6 @@ use crate::{
     master_data::MasterData,
     model::*,
     pseudorandom::Random,
-    status_abnormality,
 };
 use std::collections::VecDeque;
 

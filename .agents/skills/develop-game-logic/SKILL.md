@@ -12,7 +12,7 @@ description: GameLogicの決定的戦闘計算・複合Skill・ステータス�
 Specifications/specification/game/ 配下の対象計算仕様 を対象機能に応じて読む。通信型を変更するときはSpecificationsのprotoと各利用側のコピー・生成設定を照合する。
 
 - このcrateはI/Oを持たない共有ライブラリ。 `src/lib.rs` の公開型とClient/GameServerの利用箇所を確認してから型を変更する。
-- `battle/` は戦闘順序と行動、`skill.rs` / `composite_skill.rs` はSkill、`tactics/` はTactics、`pseudorandom.rs` は乱数。時刻や外部乱数への依存を計算経路へ入れない。
+- `battle/` は戦闘順序と行動、`skill/mod.rs` / `skill/composite_skill.rs` はSkill、`tactics/` はTactics、`pseudorandom/mod.rs` は乱数。時刻や外部乱数への依存を計算経路へ入れない。
 - 同じ初期状態・seedで同じ結果になるよう、乱数を消費する回数と対象の順序を仕様に合わせる。可変HIT数と主効果・副効果の適用順に注意する。
 - 計算変更は式・丸め・上限・境界値を仕様と照合し、計算式をコメントに記載する。既存の未対応効果を成功として黙って無視しない。
 - CharacterのRarity型は既存利用側との互換性のため残っている。masterdataからの取得はGameServer側の外部供給境界で扱い、推定しない。
