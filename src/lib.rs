@@ -4,6 +4,7 @@
 
 pub mod ability;
 pub mod battle;
+pub mod damage;
 pub mod enums;
 pub mod follower;
 pub mod formation;
@@ -27,6 +28,9 @@ pub enum Error {
     EmptyParty,
     ArithmeticOverflow,
     TacticsUnavailable,
+    UnresolvedDamageRandom,
+    UnresolvedPoisonData,
+    UnresolvedNumericSkillCode,
 }
 
 impl std::fmt::Display for Error {
