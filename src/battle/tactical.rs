@@ -116,8 +116,12 @@ impl Battle<'_> {
             }
         }
         let tactics = self.tactics_correction(i, if attack { Stat::Attack } else { Stat::Defense });
-        // Stat = max(base * (1+formation) * (1+buff-debuff) * (1+KO stack correction) * (1+tactics), 0).
-        (base * (1.0 + formation) * (1.0 + buff) * (1.0 + ally_correction) * (1.0 + tactics))
+        // Stat=base*(1+formation)*(1+clamp(buff-debuff,-1,3))*(1+KO)*(1+tactics).
+        (base
+            * (1.0 + formation)
+            * (1.0 + buff.clamp(-1.0, 3.0))
+            * (1.0 + ally_correction)
+            * (1.0 + tactics))
             .max(0.0)
     }
 }

@@ -166,6 +166,14 @@ impl<'a> Battle<'a> {
     }
 
     pub fn step(&mut self) -> Result<Option<Turn>, Error> {
+        // Missing damage inputs must not commit a partial turn, including PRNG consumption.
+        let mut next = self.clone();
+        let result = next.step_inner()?;
+        *self = next;
+        Ok(result)
+    }
+
+    fn step_inner(&mut self) -> Result<Option<Turn>, Error> {
         if self.annihilated(ATTACKING_SIDE) || self.annihilated(DEFENDING_SIDE) {
             return Ok(None);
         }
@@ -201,7 +209,7 @@ impl<'a> Battle<'a> {
                 AbilityConditionID::EveryNTurns,
                 Some(AbilityTurnTiming::BeforeAction),
             );
-            self.action(actor);
+            self.action(actor)?;
             self.evaluate_timing(
                 AbilityConditionID::EveryNTurns,
                 Some(AbilityTurnTiming::AfterAction),
@@ -209,7 +217,7 @@ impl<'a> Battle<'a> {
         } else {
             self.events.push(Event::ForcedTurn);
         }
-        self.end_statuses();
+        self.end_statuses()?;
         self.evaluate_timing(
             AbilityConditionID::EveryNTurns,
             Some(AbilityTurnTiming::TurnEnd),
@@ -247,7 +255,7 @@ impl<'a> Battle<'a> {
             .expect("validated ability")
     }
 
-    fn end_statuses(&mut self) {
+    fn end_statuses(&mut self) -> Result<(), Error> {
         let mut order: Vec<_> = (0..self.combatants.len()).collect();
         order.sort_by_key(|&i| {
             let c = &self.combatants[i];
@@ -257,7 +265,7 @@ impl<'a> Battle<'a> {
             if !self.alive(i) {
                 continue;
             }
-            if status_abnormality::end_turn(&mut self.combatants[i].character, &mut self.random) {
+            if status_abnormality::end_turn(&mut self.combatants[i].character, &mut self.random)? {
                 self.wait[i] += self.speed(i);
             }
             // Poison deaths do not activate incapacitation abilities.
@@ -265,6 +273,7 @@ impl<'a> Battle<'a> {
                 self.death_processed[i] = true;
             }
         }
+        Ok(())
     }
 }
 

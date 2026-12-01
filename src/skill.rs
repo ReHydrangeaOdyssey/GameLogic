@@ -1,4 +1,3 @@
-const DEFENSE_DAMAGE_DIVISOR: f32 = 3.0;
 const LOW_HP_TARGET_RATE: f32 = 0.25;
 const BUFF_DEBUFF_ACTIVATION_LIMIT: u32 = 1;
 
@@ -19,35 +18,51 @@ pub fn activation_rate(skill: &SkillMasterData, formation: f32, tactics: f32) ->
     (BASE_ACTIVATION_RATE + skill.activation_rate + formation + tactics).clamp(0.0, 1.0)
 }
 
-pub fn normal_damage(attack: f32, defense: f32, multiplier: f32, random: &mut Random) -> f32 {
-    // Normal: min(max(attack - defense / 3, 250) * random * ability multiplier, 99999).
-    ((attack - defense / DEFENSE_DAMAGE_DIVISOR).max(MIN_DAMAGE)
-        * random.damage_multiplier()
-        * multiplier)
-        .min(MAX_NORMAL_DAMAGE)
+pub fn normal_damage(
+    attack: f32,
+    defense: f32,
+    multiplier: f32,
+    random: &mut Random,
+) -> Result<f32, Error> {
+    crate::damage::normal(
+        crate::damage::Normal {
+            attack,
+            defense,
+            hp_bonus: 0.0,
+            multipliers: [1.0, 1.0, multiplier, 1.0, 1.0, 1.0],
+            tray: 1.0,
+            reduction: 0.0,
+        },
+        random,
+    )
 }
 
 pub fn attack_damage(
     skill: &SkillMasterData,
     attack: f32,
     defense: f32,
-    fixed_multiplier: f32,
+    _fixed_multiplier: f32,
     random: &mut Random,
-) -> f32 {
+) -> Result<f32, Error> {
     match skill.damage_value_type {
-        // Fixed attacks consume no damage random value.
-        SkillDamageValueType::Fixed => {
-            // Fixed Skill value * Ability multiplier, then the fixed-damage clamp.
-            (skill.correction_value * fixed_multiplier).clamp(MIN_DAMAGE, MAX_NORMAL_DAMAGE)
-        }
-        // Rate: max((attack * skill correction - defense / 3) * random, 250), without a cap.
-        SkillDamageValueType::Rate => ((attack * skill.correction_value
-            - defense / DEFENSE_DAMAGE_DIVISOR)
-            * random.damage_multiplier())
-        .max(MIN_DAMAGE),
+        // Skill IDs are not numeric effect codes. The code-191 exception needs resolved input.
+        SkillDamageValueType::Fixed => Err(Error::UnresolvedNumericSkillCode),
+        SkillDamageValueType::Rate => crate::damage::rate(
+            crate::damage::Rate {
+                attack,
+                defense,
+                sequence: 1.0,
+                skill: skill.correction_value,
+                affinity: 1.0,
+                hit_modifier: 1.0,
+                extra: 0.0,
+                critical: 1.0,
+                reduction: 0.0,
+            },
+            random,
+        ),
     }
 }
-
 pub fn validate(skill: &SkillMasterData) -> Result<(), Error> {
     use SkillEffectID as E;
     use SkillMasterDataEffectData as D;

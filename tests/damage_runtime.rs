@@ -1,0 +1,87 @@
+use game_logic::{
+    Error,
+    battle::{Battle, Combatant, Mode},
+    formation::{Correction, Position},
+    master_data::MasterData,
+    model::*,
+    pseudorandom::Random,
+    status_abnormality,
+};
+
+#[test]
+fn unavailable_damage_does_not_commit_any_part_of_a_turn() {
+    let master = MasterData::new(ProcessedMasterData {
+        characters: vec![CharacterMasterData {
+            id: 1,
+            skill_ids: vec![1],
+            ..Default::default()
+        }],
+        skills: vec![SkillMasterData {
+            id: 1,
+            effect_id: SkillEffectID::Attack,
+            activation_rate: -1.0,
+            correction_value: 1.0,
+            max_activation_count: u32::MAX,
+            target_range: SkillTargetRange::Single,
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+    .unwrap();
+    let combatants = (0..2)
+        .map(|side| Combatant {
+            character: CharacterBattle {
+                id: 1,
+                owner_player_id: u64::from(side),
+                hp: HitPoints {
+                    max_hp: 1000.0,
+                    current_hp: 1000.0,
+                },
+                attack: 1000.0,
+                skill_state: SkillBattleState {
+                    skill_id: 1,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            side,
+            guild_id: 0,
+            position: Position::new(1).unwrap(),
+            formation: Correction::default(),
+        })
+        .collect();
+    let mut battle = Battle::new(&master, Mode::Arena, combatants, 42, vec![]).unwrap();
+    let before = format!("{battle:?}");
+    for _ in 0..2 {
+        assert_eq!(battle.step(), Err(Error::UnresolvedDamageRandom));
+        assert_eq!(format!("{battle:?}"), before);
+    }
+}
+
+#[test]
+fn poison_requires_resolved_data_on_third_turn_without_partial_changes() {
+    let mut character = CharacterBattle {
+        hp: HitPoints {
+            max_hp: 2000.0,
+            current_hp: 600.5,
+        },
+        ..Default::default()
+    };
+    let mut random = Random::from_state(42);
+    status_abnormality::apply(&mut character, StatusAbnormalityID::Poison);
+    for _ in 0..2 {
+        assert_eq!(
+            status_abnormality::end_turn(&mut character, &mut random),
+            Ok(false)
+        );
+    }
+    status_abnormality::apply(&mut character, StatusAbnormalityID::Poison);
+    assert_eq!(character.status_abnormalities[0].poison_cycle_turns, 2);
+    let before = character.clone();
+    assert_eq!(
+        status_abnormality::end_turn(&mut character, &mut random),
+        Err(Error::UnresolvedPoisonData)
+    );
+    assert_eq!(character, before);
+    assert_eq!(random.state(), 42);
+}

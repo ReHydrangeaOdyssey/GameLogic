@@ -2,6 +2,11 @@
 mod fixture;
 
 #[test]
+fn supplied_damage_equations() {
+    fixture::damage_contract();
+}
+
+#[test]
 fn quest_queue_boundaries() {
     fixture::queue_contract();
 }

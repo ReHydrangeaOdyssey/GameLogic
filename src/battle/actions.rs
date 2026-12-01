@@ -10,7 +10,7 @@ struct AttackContext {
 }
 
 impl Battle<'_> {
-    pub(super) fn action(&mut self, actor: usize) {
+    pub(super) fn action(&mut self, actor: usize) -> Result<(), crate::Error> {
         let skill = self.skill(actor).clone();
         let ch = &self.combatants[actor].character;
         let rate = skill::activation_rate(
@@ -30,13 +30,14 @@ impl Battle<'_> {
                 actor,
                 skill_id: skill.id,
             });
-            self.skill_action(actor, &skill);
+            self.skill_action(actor, &skill)?;
         } else {
-            self.normal_action(actor);
+            self.normal_action(actor)?;
         }
+        Ok(())
     }
 
-    fn skill_action(&mut self, actor: usize, skill: &SkillMasterData) {
+    fn skill_action(&mut self, actor: usize, skill: &SkillMasterData) -> Result<(), crate::Error> {
         if let Some(composite) = self.master.composite_skill(skill.id).cloned() {
             for mut component in std::iter::once(composite.main_effect).chain(composite.sub_effects)
             {
@@ -51,14 +52,19 @@ impl Battle<'_> {
                         SkillRandomAttackData { hit_count: count },
                     ));
                 }
-                self.skill_component(actor, &component.effect);
+                self.skill_component(actor, &component.effect)?;
             }
         } else {
-            self.skill_component(actor, skill);
+            self.skill_component(actor, skill)?;
         }
+        Ok(())
     }
 
-    fn skill_component(&mut self, actor: usize, skill: &SkillMasterData) {
+    fn skill_component(
+        &mut self,
+        actor: usize,
+        skill: &SkillMasterData,
+    ) -> Result<(), crate::Error> {
         let side = self.combatants[actor].side;
         let revival = matches!(&skill.effect_data, Some(SkillMasterDataEffectData::Heal(v)) if v.can_heal_incapacitated);
         let candidates: Vec<_> = self
@@ -82,7 +88,7 @@ impl Battle<'_> {
             &mut self.random,
         );
         if targets.is_empty() {
-            return;
+            return Ok(());
         }
         let fixed = if skill.effect_id == SkillEffectID::Attack
             && skill.damage_value_type == SkillDamageValueType::Fixed
@@ -96,16 +102,23 @@ impl Battle<'_> {
         if let Some(SkillMasterDataEffectData::RandomAttack(data)) = &skill.effect_data {
             for _ in 0..data.hit_count {
                 let target = targets[self.random.next_bounded(targets.len() as u32) as usize];
-                self.skill_hit(actor, target, skill, fixed);
+                self.skill_hit(actor, target, skill, fixed)?;
             }
         } else {
             for target in targets {
-                self.skill_hit(actor, target, skill, fixed);
+                self.skill_hit(actor, target, skill, fixed)?;
             }
         }
+        Ok(())
     }
 
-    fn skill_hit(&mut self, actor: usize, target: usize, skill: &SkillMasterData, fixed: f32) {
+    fn skill_hit(
+        &mut self,
+        actor: usize,
+        target: usize,
+        skill: &SkillMasterData,
+        fixed: f32,
+    ) -> Result<(), crate::Error> {
         use SkillMasterDataEffectData as D;
         if skill.effect_id == SkillEffectID::Attack {
             let damage = skill::attack_damage(
@@ -114,10 +127,10 @@ impl Battle<'_> {
                 self.stat(target, false),
                 fixed,
                 &mut self.random,
-            );
+            )?;
             self.apply_damage(actor, target, damage);
             self.incapacitated(target);
-            return;
+            return Ok(());
         }
         match &skill.effect_data {
             Some(D::StatCorrection(v)) => {
@@ -171,9 +184,10 @@ impl Battle<'_> {
             }
             _ => {}
         }
+        Ok(())
     }
 
-    fn normal_action(&mut self, actor: usize) {
+    fn normal_action(&mut self, actor: usize) -> Result<(), crate::Error> {
         let ignore_aggro = self
             .activate_effect(actor, AbilityEffectID::DrawAggroIgnore)
             .is_some();
@@ -251,12 +265,13 @@ impl Battle<'_> {
             }
         }
         for target in targets {
-            self.normal_hit(context, target);
+            self.normal_hit(context, target)?;
         }
         if let Some(i) = cover {
             self.incapacitated(i);
         }
         self.incapacitated(actor);
+        Ok(())
     }
 
     fn priority_target(&mut self, actor: usize) -> Option<usize> {
@@ -303,14 +318,14 @@ impl Battle<'_> {
         None
     }
 
-    fn normal_hit(&mut self, context: AttackContext, target: usize) {
+    fn normal_hit(&mut self, context: AttackContext, target: usize) -> Result<(), crate::Error> {
         let actor = context.actor;
         let recipient = context.cover.unwrap_or(target);
         if context.cover.is_none() && self.avoided(actor, target) {
             self.events.push(Event::Avoided { actor, target });
-            self.counter(actor, target);
+            self.counter(actor, target)?;
             self.incapacitated(target);
-            return;
+            return Ok(());
         }
         let blind_miss = status_abnormality::contains(
             &self.combatants[actor].character,
@@ -320,10 +335,10 @@ impl Battle<'_> {
             .probability(status_abnormality::BLINDNESS_HIT_RATE);
         if blind_miss {
             if context.cover.is_none() {
-                self.counter(actor, target);
+                self.counter(actor, target)?;
                 self.incapacitated(target);
             }
-            return;
+            return Ok(());
         }
         if context.cover.is_none()
             && !self.counter_used
@@ -333,9 +348,9 @@ impl Battle<'_> {
         {
             self.counter_used = true;
             self.events.push(Event::Avoided { actor, target });
-            self.secondary_damage(target, actor, actor);
+            self.secondary_damage(target, actor, actor)?;
             self.incapacitated(target);
-            return;
+            return Ok(());
         }
         self.attack_status(actor, recipient, context.cover.is_some());
         let defense = if context.ignore_defense {
@@ -348,7 +363,7 @@ impl Battle<'_> {
             defense,
             context.damage_multiplier,
             &mut self.random,
-        );
+        )?;
         if self.erase(recipient) {
             damage = 0.0;
         }
@@ -356,13 +371,14 @@ impl Battle<'_> {
         let pursuit =
             self.choose_effect(actor, AbilityEffectID::Pursuit, true, |_, i, _| i != actor);
         if let Some((i, _)) = pursuit {
-            self.secondary_damage(i, target, recipient);
+            self.secondary_damage(i, target, recipient)?;
         } else if context.cover.is_none() {
-            self.counter(actor, target);
+            self.counter(actor, target)?;
         }
         if context.cover.is_none() {
             self.incapacitated(target);
         }
+        Ok(())
     }
 
     fn avoided(&mut self, actor: usize, target: usize) -> bool {
@@ -381,9 +397,9 @@ impl Battle<'_> {
         self.has_special(target, TacticsBattleSpecialType::Elysion)
     }
 
-    fn counter(&mut self, actor: usize, target: usize) {
+    fn counter(&mut self, actor: usize, target: usize) -> Result<(), crate::Error> {
         if self.counter_used {
-            return;
+            return Ok(());
         }
         if let Some(slot) = self.slot(target, AbilityEffectID::Counter)
             && self.roll(target, slot)
@@ -393,18 +409,26 @@ impl Battle<'_> {
         {
             self.mark(target, slot);
             self.counter_used = true;
-            self.secondary_damage(target, actor, actor);
+            self.secondary_damage(target, actor, actor)?;
         }
+        Ok(())
     }
 
-    fn secondary_damage(&mut self, actor: usize, original: usize, recipient: usize) {
-        let damage = skill::normal_damage(
+    fn secondary_damage(
+        &mut self,
+        actor: usize,
+        original: usize,
+        recipient: usize,
+    ) -> Result<(), crate::Error> {
+        let damage = crate::damage::secondary(
             self.stat(actor, true),
             self.stat(original, false),
             1.0,
+            0.0,
             &mut self.random,
-        );
+        )?;
         self.apply_damage(actor, recipient, damage);
+        Ok(())
     }
 
     fn attack_status(&mut self, actor: usize, target: usize, covered: bool) {
