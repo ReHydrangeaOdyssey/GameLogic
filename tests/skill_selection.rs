@@ -86,3 +86,33 @@ fn silence_and_independent_activation_limits_filter_before_selection() {
     );
     assert_eq!(random, original);
 }
+
+#[test]
+fn unlimited_skill_remains_eligible_after_counter_saturation() {
+    let master = MasterData::new(ProcessedMasterData {
+        skills: vec![SkillMasterData {
+            id: 1,
+            effect_id: SkillEffectID::Attack,
+            correction_value: 1.0,
+            target_range: SkillTargetRange::Single,
+            max_activation_count: u32::MAX,
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+    .unwrap();
+    let character = CharacterBattle {
+        skill_state: SkillBattleState {
+            skill_id: 1,
+            activation_count: u32::MAX,
+        },
+        ..Default::default()
+    };
+    let mut random = Random::new(3);
+    let before = random.clone();
+    assert_eq!(
+        selection::select(&master, &character, &mut random).unwrap(),
+        Some(false)
+    );
+    assert_eq!(random, before);
+}

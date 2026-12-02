@@ -13,7 +13,8 @@ pub fn select(
         if state.skill_id == 0 {
             return Ok(false);
         }
-        Ok(state.activation_count < master.skill(state.skill_id)?.max_activation_count)
+        let limit = master.skill(state.skill_id)?.max_activation_count;
+        Ok(limit == u32::MAX || state.activation_count < limit)
     };
     let main = eligible(&character.skill_state)?;
     let uf = character
