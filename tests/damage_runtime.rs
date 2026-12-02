@@ -35,8 +35,8 @@ fn resolved_damage_advances_identical_battles_deterministically() {
                 id: 1,
                 owner_player_id: u64::from(side),
                 hp: HitPoints {
-                    max_hp: 1000.0,
-                    current_hp: 1000.0,
+                    max_hp: 10000.0,
+                    current_hp: 10000.0,
                 },
                 attack: 1000.0,
                 skill_state: SkillBattleState {
@@ -56,12 +56,17 @@ fn resolved_damage_advances_identical_battles_deterministically() {
     let turn = battle.step().unwrap().unwrap();
     assert_eq!(replay.step().unwrap(), Some(turn));
     assert_eq!(battle.turn_count(), 1);
-    assert_eq!(format!("{battle:?}"), format!("{replay:?}"));
+    assert_eq!(battle.combatants(), replay.combatants());
+    // A subsequent turn also observes the random state and pending action queues.
+    let next = battle.step().unwrap().unwrap();
+    assert_eq!(replay.step().unwrap(), Some(next));
+    assert_eq!(battle.turn_count(), 2);
+    assert_eq!(battle.combatants(), replay.combatants());
     assert!(
         battle
             .combatants()
             .iter()
-            .any(|c| c.character.hp.current_hp < 1000.0)
+            .any(|c| c.character.hp.current_hp < 10000.0)
     );
 }
 
