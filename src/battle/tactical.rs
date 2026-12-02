@@ -61,7 +61,8 @@ impl Battle<'_> {
     pub(super) fn has_special(&self, i: usize, special: TacticsBattleSpecialType) -> bool {
         self.effects.iter().any(|e| {
             e.effect_id == TacticsEffectID::BattleSpecial
-                && e.battle_special.special_type == special
+                && tactics::special_series(e.battle_special.special_type)
+                    == tactics::special_series(special)
                 && self.applies(i, e)
                 && self.trigger_active(i, e.battle_special.trigger)
         })

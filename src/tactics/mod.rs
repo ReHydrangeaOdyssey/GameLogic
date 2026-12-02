@@ -23,10 +23,24 @@ pub enum Series {
     Special(TacticsBattleSpecialType),
 }
 
+pub fn special_series(kind: TacticsBattleSpecialType) -> TacticsBattleSpecialType {
+    use TacticsBattleSpecialType as T;
+    match kind {
+        T::AssaultOrder => T::Assault,
+        T::AceOrder => T::Ace,
+        T::ShadowOrder => T::Shadow,
+        _ => kind,
+    }
+}
+
 pub fn integrate(values: impl IntoIterator<Item = (Series, f32)>, speed: bool) -> f32 {
     let mut sums = BTreeMap::new();
     let mut total = 0.0;
     for (series, value) in values {
+        let series = match series {
+            Series::Special(kind) => Series::Special(special_series(kind)),
+            other => other,
+        };
         total += value;
         *sums.entry(series).or_insert(0.0) += value;
     }

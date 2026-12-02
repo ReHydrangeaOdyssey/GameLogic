@@ -4,6 +4,7 @@ use crate::{Error, model::*};
 pub fn validate(master: &TacticsMasterData) -> Result<(), Error> {
     use TacticsEffectDataEffectData as D;
     if !(1..=u32::from(u16::MAX)).contains(&master.id)
+        || master.tp_cost > 100
         || master.effects.is_empty()
         || master.effects.len() > 256
     {

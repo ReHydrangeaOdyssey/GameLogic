@@ -45,3 +45,46 @@ fn duplicate_stage_indices_are_rejected_without_mutating_input() {
     assert!(tactics::stage_effects(&master, 5).is_err());
     assert_eq!(master, original);
 }
+
+#[test]
+fn order_variants_share_series_without_changing_wire_ids() {
+    use TacticsBattleSpecialType as T;
+    use tactics::Series;
+    for (base, order) in [
+        (T::Assault, T::AssaultOrder),
+        (T::Ace, T::AceOrder),
+        (T::Shadow, T::ShadowOrder),
+    ] {
+        assert_eq!(tactics::special_series(order), base);
+        assert_ne!(base as u32, order as u32);
+        assert_eq!(
+            tactics::integrate(
+                [(Series::Special(base), 0.25), (Series::Special(order), 0.5)],
+                false
+            ),
+            0.75
+        );
+    }
+}
+
+#[test]
+fn tp_cost_and_finite_count_boundaries_are_enforced() {
+    let mut master = master();
+    master.tp_cost = 100;
+    assert!(tactics::validate(&master).is_ok());
+    master.tp_cost = 101;
+    assert!(tactics::validate(&master).is_err());
+    let mut effects = vec![TacticsActiveEffectState {
+        end_type: TacticsEndType::Count,
+        remaining_count: u32::MAX,
+        count_consume_trigger: TacticsCountConsumeTrigger::CastleBreak,
+        ..Default::default()
+    }];
+    tactics::consume(&mut effects, TacticsCountConsumeTrigger::Sortie);
+    assert_eq!(effects[0].remaining_count, u32::MAX);
+    tactics::consume(&mut effects, TacticsCountConsumeTrigger::CastleBreak);
+    assert_eq!(effects[0].remaining_count, u32::MAX - 1);
+    effects[0].remaining_count = 1;
+    tactics::consume(&mut effects, TacticsCountConsumeTrigger::CastleBreak);
+    assert!(effects.is_empty());
+}
