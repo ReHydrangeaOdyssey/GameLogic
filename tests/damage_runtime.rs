@@ -14,6 +14,7 @@ fn resolved_damage_advances_identical_battles_deterministically() {
         characters: vec![CharacterMasterData {
             id: 1,
             skill_ids: vec![1],
+            skill1_id: 1,
             ..Default::default()
         }],
         skills: vec![SkillMasterData {

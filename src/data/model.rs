@@ -43,6 +43,7 @@ pub struct CharacterBattle {
     pub speed: SpeedRank,
     pub bp: u16,
     pub skill_state: SkillBattleState,
+    pub uf_skill_state: Option<SkillBattleState>,
     pub tactics_ids: Vec<u32>,
     pub ability_states: Vec<AbilityBattleState>,
     pub owner_player_id: u64,
@@ -130,6 +131,8 @@ pub struct CharacterMasterData {
     pub speed: SpeedRank,
     pub bp: u16,
     pub skill_ids: Vec<u32>,
+    pub skill1_id: u32,
+    pub skill2_id: u32,
     pub ability_ids: Vec<u32>,
     pub tactics_ids: Vec<u32>,
 }

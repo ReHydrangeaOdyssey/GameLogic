@@ -50,9 +50,17 @@ pub fn prepare_character(
         speed: status.speed,
         bp: body.bp,
         skill_state: SkillBattleState {
-            skill_id: loadout.main_skill_id,
+            skill_id: if loadout.main_skill_id == body.skill2_id {
+                0
+            } else {
+                loadout.main_skill_id
+            },
             activation_count: 0,
         },
+        uf_skill_state: (body.skill2_id != 0).then_some(SkillBattleState {
+            skill_id: body.skill2_id,
+            activation_count: 0,
+        }),
         tactics_ids: body.tactics_ids.clone(),
         ability_states: loadout
             .ability_ids

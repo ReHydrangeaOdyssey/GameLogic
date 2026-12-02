@@ -54,6 +54,11 @@ impl MasterData {
         }
         for character in data.characters {
             if character.skill_ids.is_empty()
+                || character.skill_ids
+                    != [character.skill1_id, character.skill2_id]
+                        .into_iter()
+                        .filter(|id| *id != 0)
+                        .collect::<Vec<_>>()
                 || character.tactics_ids.len() > MAX_CHARACTER_TACTICS
                 || character.bp > MAX_CHARACTER_BP
             {

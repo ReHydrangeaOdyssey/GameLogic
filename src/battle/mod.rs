@@ -133,6 +133,9 @@ impl<'a> Battle<'a> {
         };
         for c in &mut battle.combatants {
             c.character.skill_state.activation_count = 0;
+            if let Some(state) = &mut c.character.uf_skill_state {
+                state.activation_count = 0;
+            }
             for state in &mut c.character.ability_states {
                 state.activation_count = 0;
                 state.activated_this_turn = false;
@@ -246,11 +249,6 @@ impl<'a> Battle<'a> {
                 StatusAbnormalityID::Coma,
             )
     }
-    pub(super) fn skill(&self, i: usize) -> &SkillMasterData {
-        self.master
-            .skill(self.combatants[i].character.skill_state.skill_id)
-            .expect("validated skill")
-    }
     pub(super) fn ability(&self, i: usize, slot: usize) -> &AbilityMasterData {
         self.master
             .ability(self.combatants[i].character.ability_states[slot].ability_id)
@@ -309,7 +307,18 @@ fn validate_combatants(master: &MasterData, combatants: &[Combatant]) -> Result<
         if ch.hp.max_hp == 0.0 || ch.hp.current_hp > ch.hp.max_hp {
             return Err(Error::InvalidValue("HP"));
         }
-        master.skill(ch.skill_state.skill_id)?;
+        if ch.skill_state.skill_id != 0 {
+            master.skill(ch.skill_state.skill_id)?;
+        }
+        if ch.uf_skill_state.as_ref().map(|s| s.skill_id)
+            != (base.skill2_id != 0).then_some(base.skill2_id)
+            || (ch.skill_state.skill_id == 0 && ch.uf_skill_state.is_none())
+        {
+            return Err(Error::InvalidValue("battle Skill slots"));
+        }
+        if let Some(state) = &ch.uf_skill_state {
+            master.skill(state.skill_id)?;
+        }
         let abilities = ch
             .ability_states
             .iter()

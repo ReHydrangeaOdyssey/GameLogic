@@ -11,21 +11,34 @@ struct AttackContext {
 
 impl Battle<'_> {
     pub(super) fn action(&mut self, actor: usize) -> Result<(), crate::Error> {
-        let skill = self.skill(actor).clone();
-        let ch = &self.combatants[actor].character;
+        let Some(uf) = skill::selection::select(
+            self.master,
+            &self.combatants[actor].character,
+            &mut self.random,
+        )?
+        else {
+            return self.normal_action(actor);
+        };
+        let character = &self.combatants[actor].character;
+        let state = if uf {
+            character.uf_skill_state.as_ref().expect("selected UF")
+        } else {
+            &character.skill_state
+        };
+        let skill = self.master.skill(state.skill_id)?.clone();
         let rate = skill::activation_rate(
             &skill,
             self.combatants[actor].formation.skill_activation_rate,
             self.tactics_correction(actor, Stat::SkillRate),
         );
-        if ch.skill_state.activation_count < skill.max_activation_count
-            && !status_abnormality::contains(ch, StatusAbnormalityID::Silence)
-            && self.random.probability(rate)
-        {
-            self.combatants[actor]
-                .character
-                .skill_state
-                .activation_count = ch.skill_state.activation_count.saturating_add(1);
+        if self.random.probability(rate) {
+            let character = &mut self.combatants[actor].character;
+            let state = if uf {
+                character.uf_skill_state.as_mut().expect("selected UF")
+            } else {
+                &mut character.skill_state
+            };
+            state.activation_count = state.activation_count.saturating_add(1);
             self.events.push(Event::Skill {
                 actor,
                 skill_id: skill.id,
