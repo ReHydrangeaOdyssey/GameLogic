@@ -9,6 +9,8 @@ pub use master::{stage_effects, validate};
 pub mod packed;
 mod parameter;
 mod parameters;
+mod source_codes;
+pub use source_codes::special_effect_codes;
 mod usage;
 mod validation;
 use crate::{Error, model::*, pseudorandom::Random};
