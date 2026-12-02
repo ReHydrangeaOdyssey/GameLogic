@@ -14,13 +14,32 @@ pub struct CompositeSkill {
 }
 impl CompositeSkill {
     pub fn validate(&self) -> Result<(), Error> {
-        if self.probability_level.is_some_and(|level| level > 4) {
+        if self.probability_level.is_some_and(|level| level > 5) {
             return Err(Error::InvalidValue("skill probability level"));
         }
         let main = &self.main_effect.effect;
         for component in std::iter::once(&self.main_effect).chain(&self.sub_effects) {
             if component.code.is_empty() || component.effect.id != main.id {
                 return Err(Error::InvalidValue("skill component"));
+            }
+            let maximum = if component.code == "FRIEND_ONE_REVIVE" {
+                3
+            } else {
+                7
+            };
+            if component.level.is_some_and(|level| level > maximum) {
+                return Err(Error::InvalidValue("skill effect level"));
+            }
+            if component.effect.effect_id != SkillEffectID::StatusAbnormality
+                && component.level.is_none_or(|level| level == 0)
+            {
+                return Err(Error::InvalidValue("missing skill effect level"));
+            }
+            if (component.effect.effect_id == SkillEffectID::StatusAbnormality
+                || component.code == "DAMAGE_X2")
+                && self.probability_level.is_none_or(|level| level == 0)
+            {
+                return Err(Error::InvalidValue("missing skill probability level"));
             }
             skill::validate(&component.effect)?;
             match (&component.effect.effect_data, component.random_hit_range) {
