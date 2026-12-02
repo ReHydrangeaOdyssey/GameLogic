@@ -6,6 +6,54 @@ use game_logic::{
     },
 };
 
+pub fn skill_selection_contract() {
+    use game_logic::{master_data::MasterData, model::*, skill::selection};
+    let master = MasterData::new(ProcessedMasterData {
+        skills: [1, 2]
+            .into_iter()
+            .map(|id| SkillMasterData {
+                id,
+                effect_id: SkillEffectID::Attack,
+                correction_value: 1.0,
+                target_range: SkillTargetRange::Single,
+                max_activation_count: u32::MAX,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut character = CharacterBattle {
+        skill_state: SkillBattleState {
+            skill_id: 1,
+            activation_count: 0,
+        },
+        uf_skill_state: Some(SkillBattleState {
+            skill_id: 2,
+            activation_count: 0,
+        }),
+        ..Default::default()
+    };
+    for seed in 0..32 {
+        let mut actual = Random::new(seed);
+        let mut expected = actual.clone();
+        let uf = expected.next_bounded(3) == 2;
+        assert_eq!(
+            selection::select(&master, &character, &mut actual).unwrap(),
+            Some(uf)
+        );
+        assert_eq!(actual.state(), expected.state());
+    }
+    character.skill_state.skill_id = 0;
+    let mut random = Random::new(42);
+    let original = random.state();
+    assert_eq!(
+        selection::select(&master, &character, &mut random).unwrap(),
+        Some(true)
+    );
+    assert_eq!(random.state(), original);
+}
+
 pub fn queue_contract() {
     let candidate = |instance_id, side, slot| Candidate {
         instance_id,

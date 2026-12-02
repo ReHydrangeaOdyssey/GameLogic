@@ -2,6 +2,11 @@
 mod fixture;
 
 #[test]
+fn skill_selection_random_contract() {
+    fixture::skill_selection_contract();
+}
+
+#[test]
 fn supplied_damage_equations() {
     fixture::damage_contract();
 }
