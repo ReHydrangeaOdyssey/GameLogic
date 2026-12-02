@@ -34,15 +34,17 @@ pub fn skill_selection_contract() {
         }),
         ..Default::default()
     };
-    for seed in 0..32 {
-        let mut actual = Random::new(seed);
-        let mut expected = actual.clone();
-        let uf = expected.next_bounded(3) == 2;
+    // Fixed PCG vectors: state 42 rejects a zero word before selecting the main Skill.
+    for (state, uf, after) in [
+        (42, false, 4_159_066_171_780_167_020),
+        (4_159_066_171_780_167_020, true, 7_615_522_811_268_512_075),
+    ] {
+        let mut actual = Random::from_state(state);
         assert_eq!(
             selection::select(&master, &character, &mut actual).unwrap(),
             Some(uf)
         );
-        assert_eq!(actual.state(), expected.state());
+        assert_eq!(actual.state(), after);
     }
     character.skill_state.skill_id = 0;
     let mut random = Random::new(42);

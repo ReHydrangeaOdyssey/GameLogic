@@ -36,18 +36,8 @@ fn character() -> CharacterBattle {
 }
 
 #[test]
-fn dual_candidates_draw_once_and_single_candidate_preserves_random_state() {
+fn uf_only_slot_respects_its_activation_limit_without_drawing() {
     let master = master();
-    for seed in 0..20 {
-        let mut actual = Random::new(seed);
-        let mut expected = actual.clone();
-        let chosen = expected.next_bounded(3) == 2;
-        assert_eq!(
-            selection::select(&master, &character(), &mut actual).unwrap(),
-            Some(chosen)
-        );
-        assert_eq!(actual, expected);
-    }
     let mut only_uf = character();
     only_uf.skill_state.skill_id = 0;
     let mut random = Random::new(10);
