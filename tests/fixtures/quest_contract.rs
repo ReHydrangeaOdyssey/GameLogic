@@ -57,6 +57,7 @@ pub fn skill_selection_contract() {
 }
 
 pub fn queue_contract() {
+    timing_and_recovery_contract();
     let candidate = |instance_id, side, slot| Candidate {
         instance_id,
         side,
@@ -64,6 +65,8 @@ pub fn queue_contract() {
         ready: true,
         actable: true,
         manually_requested: true,
+        speed_current: 3,
+        base_attack: 100.,
     };
     let mut queues = Queues::new([Panel::DamageDouble; PANEL_COUNT]);
     let candidates = [
@@ -71,15 +74,26 @@ pub fn queue_contract() {
         candidate(2, Side::Enemy, 1),
         candidate(1, Side::Ally, 1),
     ];
-    queues.enqueue_ready(&candidates, true).unwrap();
+    let mut random = Random::from_state(42);
+    queues
+        .enqueue_ready(&candidates, true, &mut random)
+        .unwrap();
+    queues
+        .enqueue_ready(&candidates, true, &mut random)
+        .unwrap();
+    assert_eq!(queues.normal().len(), 2);
+    queues.advance_registration(1.5, 1, true).unwrap();
+    queues
+        .enqueue_ready(&candidates, true, &mut random)
+        .unwrap();
     assert_eq!(
         queues.normal().iter().copied().collect::<Vec<_>>(),
-        vec![(1, Side::Ally), (2, Side::Enemy), (3, Side::Ally)]
+        vec![(3, Side::Ally), (1, Side::Ally), (2, Side::Enemy)]
     );
     let before = queues.normal().clone();
     assert!(
         queues
-            .enqueue_ready(&[candidate(4, Side::Ally, 0)], true)
+            .enqueue_ready(&[candidate(4, Side::Ally, 0)], true, &mut random)
             .is_err()
     );
     assert_eq!(*queues.normal(), before);
@@ -95,6 +109,93 @@ pub fn queue_contract() {
         advance_wait(2.0, 0.25, 4).unwrap().to_bits(),
         1.0_f32.to_bits()
     );
+}
+
+fn timing_and_recovery_contract() {
+    use game_logic::{
+        model::*,
+        quest::{
+            gauge, healing,
+            order::{self, InitialActor, Timing},
+            status,
+        },
+    };
+    let mut random = Random::from_state(42);
+    let mut first = Timing::new(3, 3).unwrap();
+    let mut second = Timing::new(3, 3).unwrap();
+    order::initialize(
+        &mut [
+            InitialActor {
+                timing: &mut first,
+                attack: 100.,
+                defense: 100.,
+                base_attack: 100.,
+            },
+            InitialActor {
+                timing: &mut second,
+                attack: 100.,
+                defense: 100.,
+                base_attack: 100.,
+            },
+        ],
+        false,
+        &mut random,
+    )
+    .unwrap();
+    assert_eq!(first.score, second.score);
+    assert_eq!((first.remaining, second.remaining), (0., 1.));
+    let mut random = Random::from_state(42);
+    assert_eq!(
+        order::rewait(3, 8, 100., &mut random).unwrap().to_bits(),
+        8.4_f32.to_bits()
+    );
+    assert_eq!(random.state(), 10_481_999_410_520_546_993);
+    second.advance(0.25, 4, true, true, false, 100.).unwrap();
+    assert_eq!(second.remaining, 1.);
+    second.advance(0.25, 4, true, false, false, 100.).unwrap();
+    assert_eq!((second.remaining, second.maximum), (0., 0.));
+    assert_eq!(
+        [3, 4, 5, 6, 9, 10].map(|n| gauge::normal_hit(Side::Ally, n)),
+        [10, 12, 12, 16, 16, 20]
+    );
+    assert_eq!(gauge::consume(150, false), 50);
+    assert_eq!(gauge::consume(200, true), 0);
+    assert_eq!(gauge::damage_received(Side::Ally, 32, 0.5), 20);
+    assert_eq!(gauge::damage_received(Side::Ally, 2, 10.), 0);
+    let mut hp = HitPoints {
+        max_hp: 100.,
+        current_hp: 0.5,
+    };
+    healing::heal(&mut hp, 98.75).unwrap();
+    assert_eq!(hp.current_hp, 99.25);
+    healing::heal(&mut hp, 0.25).unwrap();
+    assert_eq!(hp.current_hp, 100.);
+    let before = random.state();
+    assert_eq!(
+        healing::most_damaged(&[(1, hp)], &mut random).unwrap(),
+        None
+    );
+    assert_eq!(random.state(), before);
+    let mut actor = CharacterBattle {
+        hp: HitPoints {
+            current_hp: 100.,
+            max_hp: 100.,
+        },
+        ..Default::default()
+    };
+    assert!(status::apply(&mut actor, StatusAbnormalityID::Poison));
+    assert!(!status::apply(&mut actor, StatusAbnormalityID::Poison));
+    actor.status_abnormalities[0].poison_cycle_turns = 2;
+    let update = status::update_turn(std::slice::from_mut(&mut actor), &mut random).unwrap();
+    assert_eq!(update[0].poison_damage, 10.);
+    assert_eq!(actor.hp.current_hp, 100.);
+    assert_eq!(random.state(), before);
+    actor.status_abnormalities[0].poison_cycle_turns = 11;
+    let update = status::update_turn(std::slice::from_mut(&mut actor), &mut random).unwrap();
+    assert!(update[0].released);
+    assert_eq!(update[0].poison_damage, 0.);
+    assert!(actor.status_abnormalities.is_empty());
+    assert_eq!(random.state(), before);
 }
 
 pub fn random_and_combo_contract() {

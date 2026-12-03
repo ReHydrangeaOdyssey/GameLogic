@@ -1,7 +1,11 @@
 //! Quest rules independent of browser storage, rendering and wall clocks.
 pub mod drops;
+pub mod gauge;
+pub mod healing;
+pub mod order;
 pub mod placement;
 pub mod queue;
+pub mod status;
 
 pub const ALLY_PLAYER_ID: u32 = 0;
 pub const ENEMY_PLAYER_ID: u32 = u32::MAX;
@@ -24,6 +28,14 @@ pub enum Panel {
 }
 
 impl Panel {
+    pub fn tray_type(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::SkillGaugeUp => 1,
+            Self::DamageOneAndHalf => 5,
+            Self::DamageDouble => 6,
+        }
+    }
     pub fn draw(random: &mut Random) -> Self {
         const EFFECT_COUNT: u32 = 4;
         match random.next_bounded(EFFECT_COUNT) {
