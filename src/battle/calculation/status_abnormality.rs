@@ -37,18 +37,22 @@ pub fn end_turn(
     character: &mut CharacterBattle,
     random: &mut Random,
 ) -> Result<bool, crate::Error> {
-    // Poison strength acquisition and persistence remain unresolved. Reject before any mutation.
-    if character.status_abnormalities.iter().any(|state| {
+    let poison_due = character.status_abnormalities.iter().any(|state| {
         state.status_id == StatusAbnormalityID::Poison
             && state.poison_cycle_turns >= POISON_INTERVAL_TURNS - 1
-    }) {
-        return Err(crate::Error::UnresolvedPoisonData);
+    });
+    if poison_due {
+        let damage = super::damage::poison(character.hp.max_hp)?;
+        character.hp.damage(damage);
     }
     let mut woke = false;
     character.status_abnormalities.sort_by_key(|s| s.status_id);
     character.status_abnormalities.retain_mut(|state| {
         if state.status_id == StatusAbnormalityID::Poison {
             state.poison_cycle_turns += 1;
+            if state.poison_cycle_turns == POISON_INTERVAL_TURNS {
+                state.poison_cycle_turns = 0;
+            }
         } else {
             let minimum = if state.status_id == StatusAbnormalityID::Coma {
                 COMA_MINIMUM_TURNS

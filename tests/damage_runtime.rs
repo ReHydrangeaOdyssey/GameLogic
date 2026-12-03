@@ -1,5 +1,4 @@
 use game_logic::{
-    Error,
     battle::{Battle, Combatant, Mode},
     formation::{Correction, Position},
     master_data::MasterData,
@@ -71,7 +70,7 @@ fn resolved_damage_advances_identical_battles_deterministically() {
 }
 
 #[test]
-fn poison_requires_resolved_data_on_third_turn_without_partial_changes() {
+fn poison_ticks_on_third_turn_and_reapplication_preserves_cycle() {
     let mut character = CharacterBattle {
         hp: HitPoints {
             max_hp: 2000.0,
@@ -96,11 +95,11 @@ fn poison_requires_resolved_data_on_third_turn_without_partial_changes() {
     }
     status_abnormality::apply(&mut character, StatusAbnormalityID::Poison);
     assert_eq!(character.status_abnormalities[0].poison_cycle_turns, 2);
-    let before = character.clone();
     assert_eq!(
         status_abnormality::end_turn(&mut character, &mut random),
-        Err(Error::UnresolvedPoisonData)
+        Ok(false)
     );
-    assert_eq!(character, before);
+    assert_eq!(character.hp.current_hp, 400.5);
+    assert_eq!(character.status_abnormalities[0].poison_cycle_turns, 0);
     assert_eq!(random.state(), 42);
 }

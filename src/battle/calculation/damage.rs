@@ -7,10 +7,8 @@ const MINIMUM_BASE: f32 = 250.0;
 const MINIMUM_SPAN: f32 = 50.0;
 const DAMAGE_RANDOM_PRECISION: u32 = 10_000;
 const MINIMUM_EXTRA_CHOICES: u32 = 51;
-const POISON_MINIMUM_STRENGTH: f32 = 100.0;
-const POISON_HIGH_CAP_THRESHOLD: f32 = 300.0;
-const POISON_LOW_CAP: f32 = 5_000.0;
-const POISON_HIGH_CAP: f32 = 10_000.0;
+const POISON_STRENGTH: f32 = 100.0;
+const POISON_CAP: f32 = 5_000.0;
 
 /// Explicit samples also allow isolated equation tests alongside production PRNG tests.
 pub trait Samples {
@@ -205,19 +203,13 @@ pub fn secondary(
     )
 }
 
-/// Damage for a poisoned target with explicitly resolved strength, not application probability.
-pub fn poison(max_hp: f32, effect_per_mille: f32) -> Result<f32, Error> {
-    validate(&[max_hp, effect_per_mille])?;
-    let strength = effect_per_mille.max(POISON_MINIMUM_STRENGTH);
-    let cap = if strength < POISON_HIGH_CAP_THRESHOLD {
-        POISON_LOW_CAP
-    } else {
-        POISON_HIGH_CAP
-    };
-    // D=min(HP_max*max(100,effect)/1000,cap(effect)).
-    let raw = max_hp * strength / 1000.0;
+/// Fixed offline Quest poison damage, independent of application probability.
+pub fn poison(max_hp: f32) -> Result<f32, Error> {
+    validate(&[max_hp])?;
+    // D=min(HP_max*100/1000,5000), retaining f32 evaluation order.
+    let raw = max_hp * POISON_STRENGTH / 1000.0;
     nonnegative(raw, "poison damage")?;
-    Ok(raw.min(cap))
+    Ok(raw.min(POISON_CAP))
 }
 
 fn finish(value: f32, reduction: f32) -> Result<f32, Error> {
