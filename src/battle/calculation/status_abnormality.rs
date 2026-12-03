@@ -1,6 +1,5 @@
 pub(crate) const FIRST_ELAPSED_TURN: u32 = 1;
 pub(crate) const POISON_INTERVAL_TURNS: u32 = 3;
-const POISON_HP_RATE: f32 = 0.05;
 const COMA_MINIMUM_TURNS: u32 = 3;
 const OTHER_STATUS_MINIMUM_TURNS: u32 = 5;
 const STATUS_RELEASE_RATE: f32 = 0.5;
@@ -34,17 +33,24 @@ pub fn apply(character: &mut CharacterBattle, status: StatusAbnormalityID) {
 
 /// Caller visits characters in (position, player ID, fixed side) order.
 /// Returns true when coma is removed, so the scheduler can add the speed wait.
-pub fn end_turn(character: &mut CharacterBattle, random: &mut Random) -> bool {
+pub fn end_turn(
+    character: &mut CharacterBattle,
+    random: &mut Random,
+) -> Result<bool, crate::Error> {
+    let poison_due = character.status_abnormalities.iter().any(|state| {
+        state.status_id == StatusAbnormalityID::Poison
+            && state.poison_cycle_turns >= POISON_INTERVAL_TURNS - 1
+    });
+    if poison_due {
+        let damage = super::damage::poison(character.hp.max_hp)?;
+        character.hp.damage(damage);
+    }
     let mut woke = false;
     character.status_abnormalities.sort_by_key(|s| s.status_id);
     character.status_abnormalities.retain_mut(|state| {
         if state.status_id == StatusAbnormalityID::Poison {
             state.poison_cycle_turns += 1;
             if state.poison_cycle_turns == POISON_INTERVAL_TURNS {
-                // Poison every third turn: HP' = max(HP - ceil(HP * 0.05), 0).
-                character.hp.current_hp = (character.hp.current_hp
-                    - (character.hp.current_hp * POISON_HP_RATE).ceil())
-                .max(0.0);
                 state.poison_cycle_turns = 0;
             }
         } else {
@@ -61,7 +67,7 @@ pub fn end_turn(character: &mut CharacterBattle, random: &mut Random) -> bool {
         state.elapsed_turns = state.elapsed_turns.saturating_add(1);
         true
     });
-    woke
+    Ok(woke)
 }
 
 pub fn update_buff_state(character: &mut CharacterBattle) {
@@ -79,8 +85,8 @@ pub fn update_buff_state(character: &mut CharacterBattle) {
 
 impl HitPoints {
     pub fn damage(&mut self, damage: f32) {
-        // Damage is floored only at HP application; initial fractional HP is retained.
-        self.current_hp = (self.current_hp - damage.floor()).max(0.0);
+        // HP_loss=min(HP,D); HP_next=HP-HP_loss, retaining fractional damage.
+        self.current_hp -= damage.max(0.0).min(self.current_hp);
     }
     pub fn heal(&mut self, amount: f32) {
         // Recovery retains fractional values and cannot exceed max HP.

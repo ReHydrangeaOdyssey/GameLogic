@@ -10,140 +10,47 @@ struct AttackContext {
 }
 
 impl Battle<'_> {
-    pub(super) fn action(&mut self, actor: usize) {
-        let skill = self.skill(actor).clone();
-        let ch = &self.combatants[actor].character;
+    pub(super) fn action(&mut self, actor: usize) -> Result<(), crate::Error> {
+        let Some(uf) = skill::selection::select(
+            self.master,
+            &self.combatants[actor].character,
+            &mut self.random,
+        )?
+        else {
+            return self.normal_action(actor);
+        };
+        let character = &self.combatants[actor].character;
+        let state = if uf {
+            character.uf_skill_state.as_ref().expect("selected UF")
+        } else {
+            &character.skill_state
+        };
+        let skill = self.master.skill(state.skill_id)?.clone();
         let rate = skill::activation_rate(
             &skill,
             self.combatants[actor].formation.skill_activation_rate,
             self.tactics_correction(actor, Stat::SkillRate),
         );
-        if ch.skill_state.activation_count < skill.max_activation_count
-            && !status_abnormality::contains(ch, StatusAbnormalityID::Silence)
-            && self.random.probability(rate)
-        {
-            self.combatants[actor]
-                .character
-                .skill_state
-                .activation_count = ch.skill_state.activation_count.saturating_add(1);
+        if self.random.probability(rate) {
+            let character = &mut self.combatants[actor].character;
+            let state = if uf {
+                character.uf_skill_state.as_mut().expect("selected UF")
+            } else {
+                &mut character.skill_state
+            };
+            state.activation_count = state.activation_count.saturating_add(1);
             self.events.push(Event::Skill {
                 actor,
                 skill_id: skill.id,
             });
-            self.skill_action(actor, &skill);
+            self.skill_action(actor, &skill)?;
         } else {
-            self.normal_action(actor);
+            self.normal_action(actor)?;
         }
+        Ok(())
     }
 
-    fn skill_action(&mut self, actor: usize, skill: &SkillMasterData) {
-        let side = self.combatants[actor].side;
-        let revival = matches!(&skill.effect_data, Some(SkillMasterDataEffectData::Heal(v)) if v.can_heal_incapacitated);
-        let candidates: Vec<_> = self
-            .combatants
-            .iter()
-            .enumerate()
-            .filter(|(i, c)| {
-                let side_match = match skill.target_side {
-                    SkillTargetSide::Ally => c.side == side,
-                    SkillTargetSide::Enemy => c.side != side,
-                    SkillTargetSide::SelfTarget => *i == actor,
-                };
-                side_match && (c.character.hp.current_hp == 0.0) == revival
-            })
-            .map(|(i, c)| (i, c.position, &c.character))
-            .collect();
-        let targets = skill::targets(
-            skill,
-            self.combatants[actor].position,
-            &candidates,
-            &mut self.random,
-        );
-        if targets.is_empty() {
-            return;
-        }
-        let fixed = if skill.effect_id == SkillEffectID::Attack
-            && skill.damage_value_type == SkillDamageValueType::Fixed
-        {
-            self.activate_effect(actor, AbilityEffectID::FixedDamageIncrease)
-                .map(|s| ability::correction(self.ability(actor, s)))
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        if let Some(SkillMasterDataEffectData::RandomAttack(data)) = &skill.effect_data {
-            for _ in 0..data.hit_count {
-                let target = targets[self.random.next_bounded(targets.len() as u32) as usize];
-                self.skill_hit(actor, target, skill, fixed);
-            }
-        } else {
-            for target in targets {
-                self.skill_hit(actor, target, skill, fixed);
-            }
-        }
-    }
-
-    fn skill_hit(&mut self, actor: usize, target: usize, skill: &SkillMasterData, fixed: f32) {
-        use SkillMasterDataEffectData as D;
-        if skill.effect_id == SkillEffectID::Attack {
-            let damage = skill::attack_damage(
-                skill,
-                self.stat(actor, true),
-                self.stat(target, false),
-                fixed,
-                &mut self.random,
-            );
-            self.apply_damage(actor, target, damage);
-            self.incapacitated(target);
-            return;
-        }
-        match &skill.effect_data {
-            Some(D::StatCorrection(v)) => {
-                let ch = &mut self.combatants[target].character;
-                let b = &mut ch.buff_debuff_effect;
-                match (skill.effect_id, v.stat_target) {
-                    (SkillEffectID::Buff, SkillStatTarget::Attack) => {
-                        b.attack_buff += skill.correction_value
-                    }
-                    (SkillEffectID::Buff, SkillStatTarget::Defense) => {
-                        b.defense_buff += skill.correction_value
-                    }
-                    (SkillEffectID::Debuff, SkillStatTarget::Attack) => {
-                        b.attack_debuff += skill.correction_value
-                    }
-                    (SkillEffectID::Debuff, SkillStatTarget::Defense) => {
-                        b.defense_debuff += skill.correction_value
-                    }
-                    _ => unreachable!("validated skill data"),
-                }
-                status_abnormality::update_buff_state(ch);
-            }
-            Some(D::StatusAbnormality(v)) if self.random.probability(v.application_rate) => {
-                self.add_status(actor, target, v.status_abnormality_id)
-            }
-            Some(D::Heal(v)) => {
-                let hp = &mut self.combatants[target].character.hp;
-                // Skill recovery = target maximum HP * heal rate.
-                let amount = hp.max_hp * v.heal_rate;
-                hp.heal(amount);
-                self.combatants[target]
-                    .character
-                    .status_abnormalities
-                    .retain(|s| s.status_id != StatusAbnormalityID::Poison);
-                if self.alive(target) {
-                    self.death_processed[target] = false;
-                }
-                self.events.push(Event::Heal {
-                    actor,
-                    target,
-                    amount,
-                });
-            }
-            _ => {}
-        }
-    }
-
-    fn normal_action(&mut self, actor: usize) {
+    fn normal_action(&mut self, actor: usize) -> Result<(), crate::Error> {
         let ignore_aggro = self
             .activate_effect(actor, AbilityEffectID::DrawAggroIgnore)
             .is_some();
@@ -221,12 +128,13 @@ impl Battle<'_> {
             }
         }
         for target in targets {
-            self.normal_hit(context, target);
+            self.normal_hit(context, target)?;
         }
         if let Some(i) = cover {
             self.incapacitated(i);
         }
         self.incapacitated(actor);
+        Ok(())
     }
 
     fn priority_target(&mut self, actor: usize) -> Option<usize> {
@@ -273,14 +181,14 @@ impl Battle<'_> {
         None
     }
 
-    fn normal_hit(&mut self, context: AttackContext, target: usize) {
+    fn normal_hit(&mut self, context: AttackContext, target: usize) -> Result<(), crate::Error> {
         let actor = context.actor;
         let recipient = context.cover.unwrap_or(target);
         if context.cover.is_none() && self.avoided(actor, target) {
             self.events.push(Event::Avoided { actor, target });
-            self.counter(actor, target);
+            self.counter(actor, target)?;
             self.incapacitated(target);
-            return;
+            return Ok(());
         }
         let blind_miss = status_abnormality::contains(
             &self.combatants[actor].character,
@@ -290,10 +198,10 @@ impl Battle<'_> {
             .probability(status_abnormality::BLINDNESS_HIT_RATE);
         if blind_miss {
             if context.cover.is_none() {
-                self.counter(actor, target);
+                self.counter(actor, target)?;
                 self.incapacitated(target);
             }
-            return;
+            return Ok(());
         }
         if context.cover.is_none()
             && !self.counter_used
@@ -303,9 +211,9 @@ impl Battle<'_> {
         {
             self.counter_used = true;
             self.events.push(Event::Avoided { actor, target });
-            self.secondary_damage(target, actor, actor);
+            self.secondary_damage(target, actor, actor)?;
             self.incapacitated(target);
-            return;
+            return Ok(());
         }
         self.attack_status(actor, recipient, context.cover.is_some());
         let defense = if context.ignore_defense {
@@ -318,7 +226,7 @@ impl Battle<'_> {
             defense,
             context.damage_multiplier,
             &mut self.random,
-        );
+        )?;
         if self.erase(recipient) {
             damage = 0.0;
         }
@@ -326,13 +234,14 @@ impl Battle<'_> {
         let pursuit =
             self.choose_effect(actor, AbilityEffectID::Pursuit, true, |_, i, _| i != actor);
         if let Some((i, _)) = pursuit {
-            self.secondary_damage(i, target, recipient);
+            self.secondary_damage(i, target, recipient)?;
         } else if context.cover.is_none() {
-            self.counter(actor, target);
+            self.counter(actor, target)?;
         }
         if context.cover.is_none() {
             self.incapacitated(target);
         }
+        Ok(())
     }
 
     fn avoided(&mut self, actor: usize, target: usize) -> bool {
@@ -351,9 +260,9 @@ impl Battle<'_> {
         self.has_special(target, TacticsBattleSpecialType::Elysion)
     }
 
-    fn counter(&mut self, actor: usize, target: usize) {
+    fn counter(&mut self, actor: usize, target: usize) -> Result<(), crate::Error> {
         if self.counter_used {
-            return;
+            return Ok(());
         }
         if let Some(slot) = self.slot(target, AbilityEffectID::Counter)
             && self.roll(target, slot)
@@ -363,18 +272,26 @@ impl Battle<'_> {
         {
             self.mark(target, slot);
             self.counter_used = true;
-            self.secondary_damage(target, actor, actor);
+            self.secondary_damage(target, actor, actor)?;
         }
+        Ok(())
     }
 
-    fn secondary_damage(&mut self, actor: usize, original: usize, recipient: usize) {
-        let damage = skill::normal_damage(
+    fn secondary_damage(
+        &mut self,
+        actor: usize,
+        original: usize,
+        recipient: usize,
+    ) -> Result<(), crate::Error> {
+        let damage = crate::damage::secondary(
             self.stat(actor, true),
             self.stat(original, false),
             1.0,
+            0.0,
             &mut self.random,
-        );
+        )?;
         self.apply_damage(actor, recipient, damage);
+        Ok(())
     }
 
     fn attack_status(&mut self, actor: usize, target: usize, covered: bool) {
@@ -398,7 +315,7 @@ impl Battle<'_> {
         self.add_status(actor, target, status);
     }
 
-    fn add_status(&mut self, actor: usize, target: usize, status: StatusAbnormalityID) {
+    pub(super) fn add_status(&mut self, actor: usize, target: usize, status: StatusAbnormalityID) {
         status_abnormality::apply(&mut self.combatants[target].character, status);
         self.events.push(Event::Status {
             actor,

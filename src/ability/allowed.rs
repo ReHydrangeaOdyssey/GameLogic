@@ -122,7 +122,7 @@ const ALLOWED: &[(AbilityEffectID, AbilityConditionID, AbilityTarget)] = &[
     ),
     (
         AbilityEffectID::IncapacitatedAllyCountStatCorrection,
-        AbilityConditionID::BattleStart,
+        AbilityConditionID::AllyIncapacitated,
         AbilityTarget::SelfTarget,
     ),
     (

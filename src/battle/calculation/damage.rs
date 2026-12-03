@@ -1,0 +1,228 @@
+//! Common f32 damage equations using the shared deterministic PRNG contract.
+use crate::{Error, nonnegative, pseudorandom::Random};
+
+pub const MAX_DAMAGE: f32 = 99_999.0;
+const MINIMUM_THRESHOLD: f32 = 300.0;
+const MINIMUM_BASE: f32 = 250.0;
+const MINIMUM_SPAN: f32 = 50.0;
+const DAMAGE_RANDOM_PRECISION: u32 = 10_000;
+const MINIMUM_EXTRA_CHOICES: u32 = 51;
+const POISON_STRENGTH: f32 = 100.0;
+const POISON_CAP: f32 = 5_000.0;
+
+/// Explicit samples also allow isolated equation tests alongside production PRNG tests.
+pub trait Samples {
+    fn unit(&mut self) -> Result<f32, Error>;
+    fn minimum_offset(&mut self) -> Result<f32, Error>;
+}
+
+impl Samples for Random {
+    fn unit(&mut self) -> Result<f32, Error> {
+        // u=next_bounded(10000)/10000; retain rejection sampling and f32 division.
+        Ok(self.next_bounded(DAMAGE_RANDOM_PRECISION) as f32 / DAMAGE_RANDOM_PRECISION as f32)
+    }
+    fn minimum_offset(&mut self) -> Result<f32, Error> {
+        // Inclusive integer offsets 0..=50, requested only below the 300 boundary.
+        Ok(self.next_bounded(MINIMUM_EXTRA_CHOICES) as f32)
+    }
+}
+
+pub fn multiplier(samples: &mut impl Samples) -> Result<f32, Error> {
+    let u = samples.unit()?;
+    if !u.is_finite() || !(0.0..1.0).contains(&u) {
+        return Err(Error::InvalidValue("damage unit sample"));
+    }
+    // R = 1.03 - 0.06*u; keep separate f32 operations.
+    Ok(1.03 - 0.06 * u)
+}
+
+pub fn minimum_adjust(value: f32, samples: &mut impl Samples) -> Result<f32, Error> {
+    if !value.is_finite() {
+        return Err(Error::InvalidValue("damage intermediate"));
+    }
+    if value >= MINIMUM_THRESHOLD {
+        return Ok(value);
+    }
+    let offset = samples.minimum_offset()?;
+    if !offset.is_finite() || !(0.0..=MINIMUM_SPAN).contains(&offset) {
+        return Err(Error::InvalidValue("minimum damage sample"));
+    }
+    // Only x<300 consumes a sample: max(x, 250+Uniform(0,50)).
+    Ok(value.max(MINIMUM_BASE + offset))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Normal {
+    pub attack: f32,
+    pub defense: f32,
+    pub hp_bonus: f32,
+    /// Ordered C, attach, attack, critical, type-up, type-down multipliers.
+    pub multipliers: [f32; 6],
+    pub tray: f32,
+    /// Sum of normalized reduction rates (200 per mille = 0.2).
+    pub reduction: f32,
+}
+
+pub fn normal(input: Normal, samples: &mut impl Samples) -> Result<f32, Error> {
+    validate(&[
+        input.attack,
+        input.defense,
+        input.hp_bonus,
+        input.tray,
+        input.reduction,
+    ])?;
+    validate(&input.multipliers)?;
+    // B=(ATK-DEF/3)*R+H; M=C*attach*attack*critical*type_up*type_down.
+    let base = (input.attack - input.defense / 3.0) * multiplier(samples)? + input.hp_bonus;
+    let modifiers = input.multipliers.into_iter().fold(1.0, |m, v| m * v);
+    // D=min(MinimumAdjust(B*M)*tray,99999)*max(0,1-reduction).
+    let adjusted = minimum_adjust(base * modifiers, samples)?;
+    finish((adjusted * input.tray).min(MAX_DAMAGE), input.reduction)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rate {
+    pub attack: f32,
+    pub defense: f32,
+    pub sequence: f32,
+    /// Normalized Proto correction, never divide by 1000 again.
+    pub skill: f32,
+    pub affinity: f32,
+    /// RAMP, DAMAGE_X2 or CSV attribute modifiers applied before the cap.
+    pub hit_modifier: f32,
+    pub extra: f32,
+    pub critical: f32,
+    pub reduction: f32,
+}
+
+pub fn rate(input: Rate, samples: &mut impl Samples) -> Result<f32, Error> {
+    validate(&[
+        input.attack,
+        input.defense,
+        input.sequence,
+        input.skill,
+        input.affinity,
+        input.hit_modifier,
+        input.extra,
+        input.critical,
+        input.reduction,
+    ])?;
+    // B=(ATK*sequence-DEF/3)*R; defense=0 for an explicitly resolved ignore effect.
+    let base = (input.attack * input.sequence - input.defense / 3.0) * multiplier(samples)?;
+    let adjusted = minimum_adjust(base, samples)?;
+    // D=(min(adjusted*skill*affinity*hit_modifier,99999)+extra)*critical*reduction.
+    let capped = (adjusted * input.skill * input.affinity * input.hit_modifier).min(MAX_DAMAGE);
+    finish((capped + input.extra) * input.critical, input.reduction)
+}
+
+pub fn fixed(value: f32, increase: f32, numeric_code: u32, reduction: f32) -> Result<f32, Error> {
+    validate(&[value, increase, reduction])?;
+    // Fixed damage bypasses randomness, MinimumAdjust and the RATE cap.
+    let increase = if numeric_code == 191 { 1.0 } else { increase };
+    finish(value * increase, reduction)
+}
+
+/// Numeric weapon values are deliberately not inferred from CSV attribute names.
+pub fn weapon_affinity(code: u32, weapon: u8) -> Result<f32, Error> {
+    if !(1..=4).contains(&weapon) {
+        return Err(Error::InvalidValue("numeric weapon type"));
+    }
+    let (advantage, disadvantage) = match code {
+        108 | 112 | 116 | 122 | 124 | 126 | 128 => (1, 2),
+        109 | 113 | 117 | 120 => (2, 1),
+        110 | 114 | 118 | 123 | 125 | 127 | 129 | 130 => (3, 4),
+        111 | 115 | 119 | 121 => (4, 3),
+        _ => return Ok(1.0),
+    };
+    Ok(if weapon == advantage {
+        1.5
+    } else if weapon == disadvantage {
+        0.7
+    } else {
+        1.0
+    })
+}
+
+pub fn ignores_defense(numeric_code: u32) -> bool {
+    (233..=237).contains(&numeric_code)
+}
+
+pub fn counter(
+    attack: f32,
+    defense: f32,
+    hp: crate::model::HitPoints,
+    numeric_code: u32,
+    sub_effect: f32,
+    reduction: f32,
+    samples: &mut impl Samples,
+) -> Result<f32, Error> {
+    validate(&[
+        attack,
+        defense,
+        hp.max_hp,
+        hp.current_hp,
+        sub_effect,
+        reduction,
+    ])?;
+    if hp.current_hp > hp.max_hp {
+        return Err(Error::InvalidValue("counter HP"));
+    }
+    if numeric_code == 136 {
+        // Fixed counter replaces the base value with sub_effect, without damage draws.
+        return finish(sub_effect, reduction);
+    }
+    // Code138 substitutes lost HP for ATK and ignores DEF; code76 retains ATK/DEF.
+    let (attack, defense, scale) = match numeric_code {
+        138 => (hp.max_hp - hp.current_hp, 0.0, sub_effect / 1000.0),
+        76 => (attack, defense, sub_effect / 1000.0),
+        _ => (attack, defense, 1.0),
+    };
+    secondary(attack, defense, scale, reduction, samples)
+}
+
+pub fn secondary(
+    attack: f32,
+    defense: f32,
+    counter: f32,
+    reduction: f32,
+    samples: &mut impl Samples,
+) -> Result<f32, Error> {
+    rate(
+        Rate {
+            attack,
+            defense,
+            sequence: 1.0,
+            skill: counter,
+            affinity: 1.0,
+            hit_modifier: 1.0,
+            extra: 0.0,
+            critical: 1.0,
+            reduction,
+        },
+        samples,
+    )
+}
+
+/// Fixed offline Quest poison damage, independent of application probability.
+pub fn poison(max_hp: f32) -> Result<f32, Error> {
+    validate(&[max_hp])?;
+    // D=min(HP_max*100/1000,5000), retaining f32 evaluation order.
+    let raw = max_hp * POISON_STRENGTH / 1000.0;
+    nonnegative(raw, "poison damage")?;
+    Ok(raw.min(POISON_CAP))
+}
+
+fn finish(value: f32, reduction: f32) -> Result<f32, Error> {
+    nonnegative(value, "damage before reduction")?;
+    // Final reduction is additive and follows the cap, allowing damage below 250.
+    let result = value * (1.0 - reduction).max(0.0);
+    nonnegative(result, "damage result")?;
+    Ok(result)
+}
+
+fn validate(values: &[f32]) -> Result<(), Error> {
+    for &value in values {
+        nonnegative(value, "damage input")?;
+    }
+    Ok(())
+}

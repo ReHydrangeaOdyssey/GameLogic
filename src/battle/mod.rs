@@ -1,3 +1,5 @@
+mod calculation;
+pub use calculation::{damage, status_abnormality};
 pub const ATTACKING_SIDE: u8 = 0;
 pub const DEFENDING_SIDE: u8 = 1;
 const BATTLE_SIDES: [u8; 2] = [ATTACKING_SIDE, DEFENDING_SIDE];
@@ -5,6 +7,7 @@ const BATTLE_SIDES: [u8; 2] = [ATTACKING_SIDE, DEFENDING_SIDE];
 mod abilities;
 mod actions;
 mod order;
+mod skill_actions;
 mod tactical;
 
 use crate::{
@@ -13,7 +16,6 @@ use crate::{
     master_data::MasterData,
     model::*,
     pseudorandom::Random,
-    status_abnormality,
 };
 use std::collections::VecDeque;
 
@@ -86,11 +88,10 @@ pub struct Battle<'a> {
     pub(super) attack_queue: VecDeque<usize>,
     pub(super) wait_queue: VecDeque<usize>,
     pub(super) wait: Vec<u32>,
-    pub(super) effects: Vec<TacticsActiveEffectState>,
+    pub(super) effects: Vec<crate::tactics::packed::BattleEffect>,
     pub(super) events: Vec<Event>,
     pub(super) counter_used: bool,
     pub(super) death_processed: Vec<bool>,
-    pub(super) now: u64,
 }
 
 impl<'a> Battle<'a> {
@@ -99,12 +100,13 @@ impl<'a> Battle<'a> {
         mode: Mode,
         combatants: Vec<Combatant>,
         seed: u64,
-        effects: Vec<TacticsActiveEffectState>,
-        now: u64,
+        effects: Vec<crate::tactics::packed::BattleEffect>,
     ) -> Result<Self, Error> {
         validate_combatants(master, &combatants)?;
         for effect in &effects {
-            crate::tactics::validate_active(effect, master.tactics(effect.tactics_id)?)?;
+            if effect.side > DEFENDING_SIDE || !effect.effect_value.is_finite() {
+                return Err(Error::InvalidValue("resolved tactics effect"));
+            }
             let speed = if effect.effect_id == TacticsEffectID::SpeedCorrection {
                 effect.effect_value
             } else {
@@ -128,17 +130,19 @@ impl<'a> Battle<'a> {
             events: Vec::new(),
             counter_used: false,
             death_processed: vec![false; count],
-            now,
         };
         for c in &mut battle.combatants {
             c.character.skill_state.activation_count = 0;
+            if let Some(state) = &mut c.character.uf_skill_state {
+                state.activation_count = 0;
+            }
             for state in &mut c.character.ability_states {
                 state.activation_count = 0;
                 state.activated_this_turn = false;
+                state.ally_ko_stack_count = 0;
             }
             status_abnormality::update_buff_state(&mut c.character);
         }
-        crate::tactics::expire(&mut battle.effects, now);
         battle.evaluate_timing(AbilityConditionID::BattleStart, None);
         battle.initial_order();
         Ok(battle)
@@ -153,7 +157,7 @@ impl<'a> Battle<'a> {
     pub fn random_state(&self) -> u64 {
         self.random.state()
     }
-    pub fn tactics_effects(&self) -> &[TacticsActiveEffectState] {
+    pub fn tactics_effects(&self) -> &[crate::tactics::packed::BattleEffect] {
         &self.effects
     }
     pub fn pending_events(&self) -> &[Event] {
@@ -167,6 +171,14 @@ impl<'a> Battle<'a> {
     }
 
     pub fn step(&mut self) -> Result<Option<Turn>, Error> {
+        // Missing damage inputs must not commit a partial turn, including PRNG consumption.
+        let mut next = self.clone();
+        let result = next.step_inner()?;
+        *self = next;
+        Ok(result)
+    }
+
+    fn step_inner(&mut self) -> Result<Option<Turn>, Error> {
         if self.annihilated(ATTACKING_SIDE) || self.annihilated(DEFENDING_SIDE) {
             return Ok(None);
         }
@@ -202,7 +214,7 @@ impl<'a> Battle<'a> {
                 AbilityConditionID::EveryNTurns,
                 Some(AbilityTurnTiming::BeforeAction),
             );
-            self.action(actor);
+            self.action(actor)?;
             self.evaluate_timing(
                 AbilityConditionID::EveryNTurns,
                 Some(AbilityTurnTiming::AfterAction),
@@ -210,7 +222,7 @@ impl<'a> Battle<'a> {
         } else {
             self.events.push(Event::ForcedTurn);
         }
-        self.end_statuses();
+        self.end_statuses()?;
         self.evaluate_timing(
             AbilityConditionID::EveryNTurns,
             Some(AbilityTurnTiming::TurnEnd),
@@ -237,18 +249,13 @@ impl<'a> Battle<'a> {
                 StatusAbnormalityID::Coma,
             )
     }
-    pub(super) fn skill(&self, i: usize) -> &SkillMasterData {
-        self.master
-            .skill(self.combatants[i].character.skill_state.skill_id)
-            .expect("validated skill")
-    }
     pub(super) fn ability(&self, i: usize, slot: usize) -> &AbilityMasterData {
         self.master
             .ability(self.combatants[i].character.ability_states[slot].ability_id)
             .expect("validated ability")
     }
 
-    fn end_statuses(&mut self) {
+    fn end_statuses(&mut self) -> Result<(), Error> {
         let mut order: Vec<_> = (0..self.combatants.len()).collect();
         order.sort_by_key(|&i| {
             let c = &self.combatants[i];
@@ -258,7 +265,7 @@ impl<'a> Battle<'a> {
             if !self.alive(i) {
                 continue;
             }
-            if status_abnormality::end_turn(&mut self.combatants[i].character, &mut self.random) {
+            if status_abnormality::end_turn(&mut self.combatants[i].character, &mut self.random)? {
                 self.wait[i] += self.speed(i);
             }
             // Poison deaths do not activate incapacitation abilities.
@@ -266,6 +273,7 @@ impl<'a> Battle<'a> {
                 self.death_processed[i] = true;
             }
         }
+        Ok(())
     }
 }
 
@@ -299,7 +307,18 @@ fn validate_combatants(master: &MasterData, combatants: &[Combatant]) -> Result<
         if ch.hp.max_hp == 0.0 || ch.hp.current_hp > ch.hp.max_hp {
             return Err(Error::InvalidValue("HP"));
         }
-        master.skill(ch.skill_state.skill_id)?;
+        if ch.skill_state.skill_id != 0 {
+            master.skill(ch.skill_state.skill_id)?;
+        }
+        if ch.uf_skill_state.as_ref().map(|s| s.skill_id)
+            != (base.skill2_id != 0).then_some(base.skill2_id)
+            || (ch.skill_state.skill_id == 0 && ch.uf_skill_state.is_none())
+        {
+            return Err(Error::InvalidValue("battle Skill slots"));
+        }
+        if let Some(state) = &ch.uf_skill_state {
+            master.skill(state.skill_id)?;
+        }
         let abilities = ch
             .ability_states
             .iter()

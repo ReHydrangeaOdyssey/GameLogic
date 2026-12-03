@@ -4,8 +4,13 @@ const BASE_TACTICS_STAGE: u32 = 1;
 const MICROSECONDS_PER_SECOND: u64 = 1_000_000;
 
 mod evaluation;
+mod master;
+pub use master::{stage_effects, validate};
+pub mod packed;
 mod parameter;
 mod parameters;
+mod source_codes;
+pub use source_codes::special_effect_codes;
 mod usage;
 mod validation;
 use crate::{Error, model::*, pseudorandom::Random};
@@ -20,10 +25,24 @@ pub enum Series {
     Special(TacticsBattleSpecialType),
 }
 
+pub fn special_series(kind: TacticsBattleSpecialType) -> TacticsBattleSpecialType {
+    use TacticsBattleSpecialType as T;
+    match kind {
+        T::AssaultOrder => T::Assault,
+        T::AceOrder => T::Ace,
+        T::ShadowOrder => T::Shadow,
+        _ => kind,
+    }
+}
+
 pub fn integrate(values: impl IntoIterator<Item = (Series, f32)>, speed: bool) -> f32 {
     let mut sums = BTreeMap::new();
     let mut total = 0.0;
     for (series, value) in values {
+        let series = match series {
+            Series::Special(kind) => Series::Special(special_series(kind)),
+            other => other,
+        };
         total += value;
         *sums.entry(series).or_insert(0.0) += value;
     }
@@ -36,116 +55,6 @@ pub fn integrate(values: impl IntoIterator<Item = (Series, f32)>, speed: bool) -
     } else {
         sums.values().copied().product()
     }
-}
-
-pub fn validate(master: &TacticsMasterData) -> Result<(), Error> {
-    use TacticsEffectDataEffectData as D;
-    if master.effects.is_empty() {
-        return Err(Error::InvalidValue("tactics effects"));
-    }
-    let mut resurrection = false;
-    for effect in &master.effects {
-        let valid = match (&effect.effect_data, effect.effect_id) {
-            (Some(D::UintValue(_)), TacticsEffectID::BpRecovery) => {
-                master.end_type == TacticsEndType::OnActivation
-            }
-            (Some(D::HpRecovery(v)), TacticsEffectID::HpRecovery) => {
-                master.end_type == TacticsEndType::OnActivation
-                    && crate::rate(v.recovery_rate).is_ok()
-            }
-            (Some(D::BattleSpecial(v)), TacticsEffectID::BattleSpecial) => {
-                resurrection |= v.special_type == TacticsBattleSpecialType::Resurrection;
-                parameters::finite(&v.parameters)
-                    && validation::valid_special(v, effect.target, master.end_type)
-                    && crate::rate(v.parameters.revive_rate).is_ok()
-            }
-            (Some(D::CorrectionValue(v)), id) => {
-                v.is_finite()
-                    && !matches!(
-                        id,
-                        TacticsEffectID::BpRecovery
-                            | TacticsEffectID::HpRecovery
-                            | TacticsEffectID::BattleSpecial
-                    )
-            }
-            _ => false,
-        };
-        if !valid {
-            return Err(Error::InvalidValue("tactics effect data"));
-        }
-    }
-    if resurrection != (master.use_condition == TacticsUseCondition::AllAnnihilated) {
-        return Err(Error::InvalidValue("tactics use condition"));
-    }
-    if (master.end_type == TacticsEndType::Duration && master.duration_seconds == 0)
-        || (master.end_type == TacticsEndType::Count && master.effect_count == 0)
-    {
-        return Err(Error::InvalidValue("tactics end condition"));
-    }
-    let mut indices = std::collections::BTreeSet::new();
-    for stage in &master.stage_effects {
-        let effect = master
-            .effects
-            .get(stage.effect_index as usize)
-            .ok_or(Error::InvalidValue("tactics effect index"))?;
-        if stage.effect_id != effect.effect_id
-            || stage.target != effect.target
-            || !indices.insert(stage.effect_index)
-        {
-            return Err(Error::InvalidValue("tactics stage mapping"));
-        }
-        let mut effect = effect.clone();
-        increase(&mut effect, stage, 1)?;
-    }
-    Ok(())
-}
-
-fn increase(
-    effect: &mut TacticsEffectData,
-    stage: &TacticsStageEffectData,
-    steps: u32,
-) -> Result<(), Error> {
-    use TacticsEffectDataEffectData as D;
-    use TacticsStageEffectDataIncreaseData as I;
-    // Final effect = base + (stage - 1) * increase, preserving f32 order.
-    match (&mut effect.effect_data, &stage.increase_data) {
-        (Some(D::CorrectionValue(v)), Some(I::IncreaseValue(i))) => *v += steps as f32 * i,
-        (Some(D::UintValue(v)), Some(I::IncreaseUintValue(i))) => {
-            *v = v
-                .checked_add(steps.checked_mul(*i).ok_or(Error::ArithmeticOverflow)?)
-                .ok_or(Error::ArithmeticOverflow)?
-        }
-        (Some(D::HpRecovery(v)), Some(I::IncreaseValue(i)))
-            if v.recovery_type == TacticsHpRecoveryType::PositiveHpRate =>
-        {
-            v.recovery_rate += steps as f32 * i
-        }
-        (Some(D::BattleSpecial(v)), Some(I::BattleSpecialIncrease(i))) => {
-            parameters::add_scaled(&mut v.parameters, i, steps)?
-        }
-        _ => return Err(Error::InvalidValue("tactics stage data")),
-    }
-    Ok(())
-}
-
-pub fn stage_effects(
-    master: &TacticsMasterData,
-    owned_count: u32,
-) -> Result<Vec<TacticsEffectData>, Error> {
-    validate(master)?;
-    if owned_count == 0 {
-        return Err(Error::TacticsUnavailable);
-    }
-    let steps = owned_count.min(MAX_TACTICS_STAGE) - BASE_TACTICS_STAGE;
-    let mut effects = master.effects.clone();
-    for stage in &master.stage_effects {
-        increase(&mut effects[stage.effect_index as usize], stage, steps)?;
-    }
-    let mut scaled = master.clone();
-    scaled.effects = effects.clone();
-    scaled.stage_effects.clear();
-    validate(&scaled)?;
-    Ok(effects)
 }
 
 pub fn initial_state(master: &TacticsMasterData, owned_count: u32) -> TacticsBattleState {
@@ -193,6 +102,7 @@ pub fn validate_active(
     master: &TacticsMasterData,
 ) -> Result<(), Error> {
     if effect.tactics_id != master.id
+        || !(1..=MAX_TACTICS_STAGE).contains(&effect.stage)
         || effect.end_type != master.end_type
         || !effect.effect_value.is_finite()
         || !parameters::finite(&effect.battle_special.parameters)
@@ -200,7 +110,7 @@ pub fn validate_active(
     {
         return Err(Error::InvalidValue("active tactics effect"));
     }
-    let matches = master.effects.iter().any(|entry| {
+    let matches = master.effects.get(effect.effect_index as usize).is_some_and(|entry| {
         entry.effect_id == effect.effect_id && entry.target == effect.target
             && (entry.effect_id != TacticsEffectID::BattleSpecial
                 || matches!(&entry.effect_data, Some(TacticsEffectDataEffectData::BattleSpecial(v)) if v.special_type == effect.battle_special.special_type && v.trigger == effect.battle_special.trigger))
@@ -270,7 +180,11 @@ pub fn activate(
     active: &mut Vec<TacticsActiveEffectState>,
     source: Source,
     now: u64,
+    stage: u32,
 ) -> Result<(), Error> {
+    if !(1..=MAX_TACTICS_STAGE).contains(&stage) || effects.len() != master.effects.len() {
+        return Err(Error::InvalidValue("activation stage/effect count"));
+    }
     if master.end_type == TacticsEndType::OnActivation {
         return Ok(());
     }
@@ -301,29 +215,29 @@ pub fn activate(
             Some(TacticsEffectDataEffectData::BattleSpecial(v)) => (0.0, v.clone()),
             _ => return Err(Error::InvalidValue("persistent tactics effect")),
         };
-        if let Some(&i) = existing.get(index) {
-            next[i].effect_value += value;
-            parameters::add_scaled(
-                &mut next[i].battle_special.parameters,
-                &special.parameters,
-                1,
-            )?;
-        } else {
-            next.push(TacticsActiveEffectState {
-                tactics_id: master.id,
-                effect_id: effect.effect_id,
-                target: effect.target,
-                effect_value: value,
-                expires_at,
-                remaining_count: master.effect_count,
-                battle_special: special,
-                count_consume_trigger: master.count_consume_trigger,
-                end_type: master.end_type,
-                erase_consumed: false,
-                source_player_id: source.player_id,
-                source_guild_id: source.guild_id,
-            });
-        }
+        let previous = existing
+            .iter()
+            .map(|&i| &next[i])
+            .find(|e| e.effect_index == index as u32);
+        let lifetime = previous
+            .map(|e| (e.expires_at, e.remaining_count, e.erase_consumed))
+            .unwrap_or((expires_at, master.effect_count, false));
+        next.push(TacticsActiveEffectState {
+            tactics_id: master.id,
+            effect_index: index as u32,
+            stage,
+            effect_id: effect.effect_id,
+            target: effect.target,
+            effect_value: value,
+            expires_at: lifetime.0,
+            remaining_count: lifetime.1,
+            battle_special: special,
+            count_consume_trigger: master.count_consume_trigger,
+            end_type: master.end_type,
+            erase_consumed: lifetime.2,
+            source_player_id: source.player_id,
+            source_guild_id: source.guild_id,
+        });
     }
     *active = next;
     Ok(())
