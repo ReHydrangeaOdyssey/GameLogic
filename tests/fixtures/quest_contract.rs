@@ -101,6 +101,16 @@ pub fn queue_contract() {
     let mut random = Random::from_state(42);
     assert!(queues.pop_normal(&mut random).is_err());
     assert_eq!(random.state(), 42);
+    assert_eq!(queues.start_skill(true).unwrap(), Some(1));
+    queues.request_skill(3, true, true, false, 100).unwrap();
+    let timer = queues.enemy_registration_remaining();
+    assert_eq!(queues.cancel_unstarted(), before);
+    assert!(queues.skills().is_empty());
+    assert_eq!(queues.enemy_registration_remaining(), timer);
+    assert_eq!(queues.panels(), &[Panel::DamageDouble; PANEL_COUNT]);
+    assert!(queues.pop_normal(&mut random).is_err());
+    assert_eq!(random.state(), 42);
+    queues.finish_skill();
     queues.next_wave();
     assert!(queues.normal().is_empty());
     assert!(queues.skills().is_empty());

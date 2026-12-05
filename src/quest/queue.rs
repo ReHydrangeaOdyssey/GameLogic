@@ -271,9 +271,15 @@ impl Queues {
         }
         Ok(panel)
     }
-    pub fn next_wave(&mut self) {
-        self.normal.clear();
+    /// Cancel reservations during Wave-end preparation. The returned normal
+    /// reservations identify the clocks that may resume if preparation is cancelled.
+    pub fn cancel_unstarted(&mut self) -> VecDeque<(u32, Side)> {
         self.skill.clear();
+        std::mem::take(&mut self.normal)
+    }
+
+    pub fn next_wave(&mut self) {
+        self.cancel_unstarted();
         self.active_skill = None;
         self.enemy_registration_remaining = 1.5;
     }
