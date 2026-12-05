@@ -1167,5 +1167,30 @@ fn quest_target_board_keeps_every_occupied_hit_in_formation_order() {
     let repeated = board.resolve_hits([pos(2), pos(2)]).unwrap();
     assert_eq!(repeated.len(), 2);
     assert!(!repeated[1].first_for_instance);
+    let mut random = game_logic::pseudorandom::Random::from_state(42);
+    let mut expected = random.clone();
+    let count = 2 + expected.next_bounded(4);
+    let expected_slots: Vec<_> = (0..count)
+        .map(|_| {
+            let slot = expected.next_bounded(3) + 1;
+            expected.next_bounded(10_000);
+            slot as u8
+        })
+        .collect();
+    let mut slots = Vec::new();
+    board
+        .random_skill_hits(2, 5, &mut random, |_, hit, stream| {
+            slots.push(hit.slot.value());
+            stream.next_bounded(10_000);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(slots, expected_slots);
+    assert_eq!(random.state(), expected.state());
+    let _ = expected.next_bounded(3);
+    board
+        .random_skill_hits(1, 1, &mut random, |_, _, _| Ok(()))
+        .unwrap();
+    assert_eq!(random.state(), expected.state());
     assert!(board.resolve_hits([pos(4)]).is_err());
 }

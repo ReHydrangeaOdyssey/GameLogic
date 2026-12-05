@@ -2,6 +2,7 @@ use crate::{
     Error,
     formation::{self, Position},
     model::CharacterAttribute,
+    pseudorandom::Random,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,6 +56,45 @@ impl TargetBoard {
         let positions: Vec<_> = self.occupants.keys().copied().collect();
         let indices = formation::normal_targets(attribute, attacker, &positions, origin, single);
         self.resolve_hits(indices.into_iter().map(|index| positions[index]))
+    }
+
+    /// Execute one selected cell before drawing the next HIT's cell, so damage
+    /// and effects use the same continuous random stream as target selection.
+    pub fn random_skill_hits(
+        &self,
+        minimum: u8,
+        maximum: u8,
+        random: &mut Random,
+        mut apply: impl FnMut(u8, HitTarget, &mut Random) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if minimum == 0 || maximum < minimum || maximum > 7 {
+            return Err(Error::InvalidValue("Quest random Skill hit count"));
+        }
+        if self.occupants.is_empty() {
+            return Ok(());
+        }
+        let positions: Vec<_> = self.occupants.iter().collect();
+        // Variable hit count = minimum + uniform integer in 0..=(maximum - minimum).
+        let count = if minimum == maximum {
+            minimum
+        } else {
+            minimum + random.next_bounded(u32::from(maximum - minimum) + 1) as u8
+        };
+        let mut seen = BTreeSet::new();
+        for hit in 1..=count {
+            let index = random.next_bounded(positions.len() as u32) as usize;
+            let (&slot, &instance_id) = positions[index];
+            apply(
+                hit,
+                HitTarget {
+                    slot,
+                    instance_id,
+                    first_for_instance: seen.insert(instance_id),
+                },
+                random,
+            )?;
+        }
+        Ok(())
     }
 
     /// Translate selected HIT cells in their original order. Repeated cells
