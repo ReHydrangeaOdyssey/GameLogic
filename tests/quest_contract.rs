@@ -515,3 +515,73 @@ fn quest_normal_turn_rewaits_before_natural_release_and_skips_interrupts() {
     assert_eq!(random.state(), expected.state());
     assert_eq!(turns, [1]);
 }
+
+#[test]
+fn quest_poor_box_rewards_and_rich_box_retirement_keep_distinct_ledgers() {
+    use game_logic::{
+        model::HitPoints,
+        pseudorandom::Random,
+        quest::{
+            drops::Drops,
+            placement::{Drop, Enemy, EnemyObjectType, PlannedEnemy},
+            wave_end::*,
+        },
+    };
+    let plan = |slot| PlannedEnemy {
+        instance_id: u32::from(slot),
+        slot,
+        occupied_slots: vec![slot],
+        source_candidate_index: None,
+        enemy: Enemy {
+            id: 1,
+            drop: [(
+                2,
+                Drop {
+                    probability: 1.,
+                    count: 1,
+                },
+            )]
+            .into(),
+        },
+    };
+    let rich = plan(1);
+    let poor = plan(2);
+    let original_hp = HitPoints {
+        max_hp: 1.,
+        current_hp: 1.,
+    };
+    let mut rich_hp = original_hp.clone();
+    let mut poor_hp = original_hp;
+    let mut rich_retired = false;
+    let mut poor_retired = false;
+    let mut objects = [
+        EnemyObject {
+            plan: &rich,
+            object_type: EnemyObjectType::RichBox,
+            hp: &mut rich_hp,
+            retired_without_reward: &mut rich_retired,
+        },
+        EnemyObject {
+            plan: &poor,
+            object_type: EnemyObjectType::PoorBox,
+            hp: &mut poor_hp,
+            retired_without_reward: &mut poor_retired,
+        },
+    ];
+    let mut ledger = Drops::new(true);
+    let mut random = Random::from_state(42);
+    assert!(break_poor_boxes(1, 1, &[2, 1], &mut objects, &mut ledger, &mut random).is_err());
+    assert_eq!(random.state(), 42);
+    assert!(ledger.results().is_empty());
+    assert_eq!(objects[1].hp.current_hp, 1.);
+    break_poor_boxes(1, 1, &[2], &mut objects, &mut ledger, &mut random).unwrap();
+    assert_eq!(objects[1].hp.current_hp, 0.);
+    assert_eq!(ledger.results()[0].enemy_position, 2);
+    assert!(ledger.claimed());
+    let settled = random.state();
+    assert_eq!(retire_after_clear(&mut objects), [1]);
+    assert!(rich_retired);
+    assert!(!poor_retired);
+    assert_eq!(random.state(), settled);
+    assert_eq!(ledger.evaluated(), &[(1, 2)].into());
+}

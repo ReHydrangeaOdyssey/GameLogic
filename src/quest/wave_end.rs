@@ -1,4 +1,8 @@
-use super::placement::EnemyObjectType;
+use super::{
+    drops::Drops,
+    placement::{EnemyObjectType, PlannedEnemy},
+};
+use crate::{Error, model::HitPoints, pseudorandom::Random};
 
 #[derive(Clone, Copy)]
 pub struct Enemy {
@@ -91,4 +95,67 @@ impl WaveEnd {
             Decision::Defeat
         }
     }
+}
+
+pub struct EnemyObject<'a> {
+    pub plan: &'a PlannedEnemy,
+    pub object_type: EnemyObjectType,
+    pub hp: &'a mut HitPoints,
+    pub retired_without_reward: &'a mut bool,
+}
+
+/// Apply the IDs emitted by BreakPoorBoxes in their original management order.
+pub fn break_poor_boxes(
+    wave: u32,
+    last_wave: u32,
+    instances: &[u32],
+    objects: &mut [EnemyObject<'_>],
+    drops: &mut Drops,
+    random: &mut Random,
+) -> Result<(), Error> {
+    let mut indices = Vec::with_capacity(instances.len());
+    let mut staged = drops.clone();
+    let mut next_random = random.clone();
+    for &instance in instances {
+        let index = objects
+            .iter()
+            .position(|object| object.plan.instance_id == instance)
+            .ok_or(Error::InvalidValue("Quest poor box instance"))?;
+        let object = &objects[index];
+        super::nonnegative(object.hp.current_hp, "Quest object HP")?;
+        if object.object_type != EnemyObjectType::PoorBox
+            || *object.retired_without_reward
+            || indices.contains(&index)
+            || object.hp.current_hp == 0.0
+        {
+            return Err(Error::InvalidValue("Quest poor box cannot be broken"));
+        }
+        staged.first_zero_hp(
+            wave,
+            last_wave,
+            object.plan,
+            object.object_type,
+            &mut next_random,
+        )?;
+        indices.push(index);
+    }
+    for index in indices {
+        objects[index].hp.current_hp = 0.0;
+    }
+    *drops = staged;
+    *random = next_random;
+    Ok(())
+}
+
+/// Called after the successful Wave-clear presentation finishes.
+pub fn retire_after_clear(objects: &mut [EnemyObject<'_>]) -> Vec<u32> {
+    let mut retired = Vec::new();
+    for object in objects {
+        if object.object_type != EnemyObjectType::Normal && object.hp.current_hp > 0.0 {
+            object.hp.current_hp = 0.0;
+            *object.retired_without_reward = true;
+            retired.push(object.plan.instance_id);
+        }
+    }
+    retired
 }
