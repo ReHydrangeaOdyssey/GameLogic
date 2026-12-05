@@ -390,6 +390,48 @@ fn quest_poison_ko_records_rewards_once() {
         .unwrap();
     assert!(hit.knocked_out);
     assert_eq!(ledger.results()[0].count, 3);
+    use game_logic::quest::turn::{PoisonTarget, resolve_poison_phase};
+    let mut both = [character.clone(), character.clone()];
+    for actor in &mut both {
+        actor.hp.current_hp = 1.;
+    }
+    let mut simultaneous = [
+        tick.clone(),
+        TurnUpdate {
+            actor: 1,
+            ..tick.clone()
+        },
+    ];
+    let mut wave_drops = Drops::new(false);
+    let mut wave_random = Random::from_state(42);
+    let hits = resolve_poison_phase(
+        &mut both,
+        &[
+            PoisonTarget::Ally { retired: false },
+            PoisonTarget::Enemy {
+                retired: false,
+                reward: RewardTarget {
+                    wave: 1,
+                    final_wave: 1,
+                    plan: &plan,
+                    object_type: EnemyObjectType::Normal,
+                },
+            },
+        ],
+        &mut simultaneous,
+        &mut wave_drops,
+        &mut wave_random,
+    )
+    .unwrap();
+    assert_eq!(
+        hits.iter()
+            .map(|(actor, hit)| (*actor, hit.knocked_out))
+            .collect::<Vec<_>>(),
+        [(0, true), (1, true)]
+    );
+    assert_eq!(wave_drops.results(), ledger.results());
+    assert_eq!(wave_random.state(), random.state());
+
     let settled = random.state();
     character.hp.current_hp = 1.;
     let hit = ledger

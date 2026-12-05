@@ -1,6 +1,7 @@
 use super::{
+    drops::{Drops, RewardTarget},
     order::{self, Timing},
-    status::{self, TurnUpdate},
+    status::{self, PoisonHit, TurnUpdate},
 };
 use crate::{Error, model::CharacterBattle, pseudorandom::Random};
 
@@ -68,4 +69,58 @@ pub fn begin_update(
     individual_turns.copy_from_slice(&next_turns);
     *random = next_random;
     Ok(Some(updates))
+}
+
+pub enum PoisonTarget<'a> {
+    Ally {
+        retired: bool,
+    },
+    Enemy {
+        retired: bool,
+        reward: RewardTarget<'a>,
+    },
+}
+
+/// The roster is in the same order as begin_update. Resolve every queued
+/// reaction before asking the Wave-end evaluator for a result.
+pub fn resolve_poison_phase(
+    characters: &mut [CharacterBattle],
+    targets: &[PoisonTarget<'_>],
+    updates: &mut [TurnUpdate],
+    drops: &mut Drops,
+    random: &mut Random,
+) -> Result<Vec<(usize, PoisonHit)>, Error> {
+    if characters.len() != targets.len()
+        || !updates.windows(2).all(|pair| pair[0].actor < pair[1].actor)
+    {
+        return Err(Error::InvalidValue("Quest poison reaction roster"));
+    }
+    let mut staged_characters = characters.to_vec();
+    let mut staged_updates = updates.to_vec();
+    let mut staged_drops = drops.clone();
+    let mut next_random = random.clone();
+    let mut hits = Vec::new();
+    for update in &mut staged_updates {
+        let character = staged_characters
+            .get_mut(update.actor)
+            .ok_or(Error::InvalidValue("Quest poison actor index"))?;
+        let hit = match &targets[update.actor] {
+            PoisonTarget::Ally { retired } => status::resolve_poison(character, update, *retired)?,
+            PoisonTarget::Enemy { retired, reward } => staged_drops.resolve_enemy_poison(
+                character,
+                update,
+                *retired,
+                reward,
+                &mut next_random,
+            )?,
+        };
+        if let Some(hit) = hit {
+            hits.push((update.actor, hit));
+        }
+    }
+    characters.clone_from_slice(&staged_characters);
+    updates.clone_from_slice(&staged_updates);
+    *drops = staged_drops;
+    *random = next_random;
+    Ok(hits)
 }
