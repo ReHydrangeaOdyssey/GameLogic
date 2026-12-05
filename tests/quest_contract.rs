@@ -224,3 +224,65 @@ fn wave_plan_retains_original_candidate_indices_without_additional_draws() {
     );
     assert_eq!(plan.random.state(), expected.state());
 }
+
+#[test]
+fn quest_wave_entry_uses_order_draws_before_initial_zero_hp_rewards() {
+    use game_logic::quest::{
+        drops::Drops,
+        placement::{Drop, Enemy, EnemyObjectType, PlannedEnemy},
+        wave_entry::{Actor, Enemy as EntryEnemy, finalize},
+    };
+    let plan = |slot, drop| PlannedEnemy {
+        instance_id: u32::from(slot) + 1,
+        enemy: Enemy { id: 1, drop },
+        slot,
+        occupied_slots: vec![slot],
+        source_candidate_index: None,
+    };
+    let alive = plan(1, Default::default());
+    let defeated = plan(
+        2,
+        [(
+            2,
+            Drop {
+                probability: 0.3,
+                count: 1,
+            },
+        )]
+        .into(),
+    );
+    let actor = |formation_slot, hp| Actor {
+        formation_slot,
+        hp,
+        attack: 100.,
+        defense: 100.,
+        base_attack: 100.,
+        speed_base: 3,
+        speed_current: 3,
+    };
+    let wave = [
+        EntryEnemy {
+            plan: &defeated,
+            object_type: EnemyObjectType::Normal,
+            actor: actor(2, 0.),
+        },
+        EntryEnemy {
+            plan: &alive,
+            object_type: EnemyObjectType::Normal,
+            actor: actor(1, 100.),
+        },
+    ];
+    let mut random = game_logic::pseudorandom::Random::from_state(42);
+    let mut expected = random.clone();
+    expected.next_bounded(4);
+    expected.next_bounded(4);
+    assert!(!expected.probability(0.3));
+    let mut drops = Drops::new(false);
+    let entry = finalize(1, 2, &[actor(1, 100.)], &wave, &mut drops, &mut random).unwrap();
+    assert_eq!(entry.ally_timing[0].remaining, 0.);
+    assert_eq!(entry.enemy_timing[0].score, 0.);
+    assert_eq!(entry.enemy_timing[1].remaining, 1.);
+    assert!(drops.results().is_empty());
+    assert!(drops.evaluated().contains(&(1, 2)));
+    assert_eq!(random.state(), expected.state());
+}

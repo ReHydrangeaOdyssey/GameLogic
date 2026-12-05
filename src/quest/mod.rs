@@ -6,6 +6,7 @@ pub mod order;
 pub mod placement;
 pub mod queue;
 pub mod status;
+pub mod wave_entry;
 
 pub const ALLY_PLAYER_ID: u32 = 0;
 pub const ENEMY_PLAYER_ID: u32 = u32::MAX;
