@@ -244,6 +244,23 @@ fn timing_and_recovery_contract() {
     actor.status_abnormalities[0].poison_cycle_turns = 2;
     let update = status::update_turn(std::slice::from_mut(&mut actor), &mut random).unwrap();
     assert_eq!(update[0].poison_damage, 10.);
+    let mut weakened = actor.clone();
+    let mut pending = update[0].clone();
+    weakened.hp.current_hp = 2.5;
+    assert_eq!(
+        status::resolve_poison(&mut weakened, &mut pending.clone(), true).unwrap(),
+        None
+    );
+    let hit = status::resolve_poison(&mut weakened, &mut pending, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit.damage, 2.5);
+    assert!(hit.knocked_out);
+    assert_eq!(weakened.hp.current_hp, 0.0);
+    assert_eq!(
+        status::resolve_poison(&mut weakened, &mut pending, false).unwrap(),
+        None
+    );
     assert_eq!(actor.hp.current_hp, 100.);
     assert_eq!(random.state(), before);
     actor.status_abnormalities[0].poison_cycle_turns = 11;

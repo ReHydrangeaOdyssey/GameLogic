@@ -122,3 +122,37 @@ pub fn update_turn(
     *random = rng;
     Ok(updates)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoisonHit {
+    pub damage: f32,
+    pub knocked_out: bool,
+}
+
+/// Resolve a previously queued tick after both management lists have been updated.
+pub fn resolve_poison(
+    character: &mut CharacterBattle,
+    update: &mut TurnUpdate,
+    retired: bool,
+) -> Result<Option<PoisonHit>, Error> {
+    if std::mem::take(&mut update.poison_damage) == 0.0
+        || retired
+        || !crate::battle::status_abnormality::contains(character, Status::Poison)
+    {
+        return Ok(None);
+    }
+    super::nonnegative(character.hp.current_hp, "Quest HP")?;
+    if character.hp.current_hp == 0.0 {
+        return Ok(None);
+    }
+    if character.hp.current_hp > character.hp.max_hp {
+        return Err(Error::InvalidValue("Quest HP"));
+    }
+    // Applied damage = min(current HP, max HP × 0.10, 5000).
+    let damage = crate::battle::damage::poison(character.hp.max_hp)?.min(character.hp.current_hp);
+    character.hp.current_hp -= damage;
+    Ok(Some(PoisonHit {
+        damage,
+        knocked_out: character.hp.current_hp == 0.0,
+    }))
+}
