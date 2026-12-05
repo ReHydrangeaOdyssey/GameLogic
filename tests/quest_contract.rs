@@ -12,6 +12,55 @@ fn supplied_damage_equations() {
 }
 
 #[test]
+fn quest_skill_hit_uses_confirmed_flags_for_defender_gauge() {
+    use game_logic::{
+        master_data::MasterData,
+        model::{CharacterBattle, HitPoints, ProcessedMasterData, SkillBattleState},
+        pseudorandom::Random,
+        quest::{
+            drops::Drops,
+            gauge::DAMAGE_RECEIVED_FLAG,
+            normal_attack::{Defender, apply_skill_hit},
+        },
+    };
+    let mut target = CharacterBattle {
+        hp: HitPoints {
+            max_hp: 10.0,
+            current_hp: 10.0,
+        },
+        skill_state: SkillBattleState {
+            skill_id: 1,
+            activation_count: 0,
+        },
+        ..Default::default()
+    };
+    let mut gauge = 0;
+    let mut random = Random::from_state(42);
+    let mut drops = Drops::default();
+    let master = MasterData::new(ProcessedMasterData::default()).unwrap();
+    for (flags, gained) in [(0, 0), (DAMAGE_RECEIVED_FLAG, 20)] {
+        let hit = apply_skill_hit(
+            Defender {
+                character: &mut target,
+                gauge: &mut gauge,
+                enemy: None,
+            },
+            0.5,
+            flags,
+            &master,
+            &mut drops,
+            &mut random,
+        )
+        .unwrap();
+        assert_eq!(hit.hp_loss, 0.5);
+        assert_eq!(hit.defender_gauge_gain, gained);
+    }
+    assert_eq!(target.hp.current_hp, 9.0);
+    assert_eq!(gauge, 20);
+    assert_eq!(random.state(), 42);
+}
+
+#[test]
 fn quest_rate_hit_keeps_double_damage_before_the_cap_and_extra_after_it() {
     use game_logic::{
         damage::{Rate, rate_before_cap},

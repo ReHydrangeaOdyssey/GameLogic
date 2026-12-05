@@ -73,20 +73,36 @@ pub fn apply_hit(
     hit: Hit,
     survival_activated: bool,
 ) -> Result<AppliedHit, Error> {
-    let before = target_hp.current_hp;
-    validate_hit(target_hp, hit.damage)?;
-    let survived = survival_activated && before > 0.0 && hit.damage >= before;
-    // On survival H' = min(H, 1), otherwise H' = H - min(H, D).
-    let (remaining, effective) = if survived {
-        let remaining = before.min(1.0);
-        (remaining, hit.damage.min((before - remaining).max(0.0)))
-    } else {
-        (before - before.min(hit.damage), hit.damage)
-    };
     let flags = if target_side == Side::Ally {
         gauge::DAMAGE_RECEIVED_FLAG
     } else {
         0
+    };
+    apply_damage(
+        target_hp,
+        target_side,
+        hit.damage,
+        flags,
+        survival_activated,
+    )
+}
+
+fn apply_damage(
+    target_hp: &mut HitPoints,
+    target_side: Side,
+    damage: f32,
+    flags: u32,
+    survival_activated: bool,
+) -> Result<AppliedHit, Error> {
+    let before = target_hp.current_hp;
+    validate_hit(target_hp, damage)?;
+    let survived = survival_activated && before > 0.0 && damage >= before;
+    // On survival H' = min(H, 1), otherwise H' = H - min(H, D).
+    let (remaining, effective) = if survived {
+        let remaining = before.min(1.0);
+        (remaining, damage.min((before - remaining).max(0.0)))
+    } else {
+        (before - before.min(damage), damage)
     };
     target_hp.current_hp = remaining;
     Ok(AppliedHit {
@@ -102,7 +118,7 @@ pub fn apply_hit(
 fn validate_hit(target_hp: &HitPoints, damage: f32) -> Result<(), Error> {
     super::nonnegative(target_hp.current_hp, "Quest HP")?;
     super::nonnegative(target_hp.max_hp, "Quest max HP")?;
-    super::nonnegative(damage, "Quest normal damage")?;
+    super::nonnegative(damage, "Quest hit damage")?;
     if target_hp.current_hp > target_hp.max_hp {
         return Err(Error::InvalidValue("Quest HP"));
     }
@@ -117,8 +133,24 @@ pub fn apply_character_hit(
     master: &MasterData,
     random: &mut Random,
 ) -> Result<AppliedHit, Error> {
-    validate_hit(&target.hp, hit.damage)?;
-    if target.hp.current_hp > 0.0 && hit.damage >= target.hp.current_hp {
+    let flags = if target_side == Side::Ally {
+        gauge::DAMAGE_RECEIVED_FLAG
+    } else {
+        0
+    };
+    apply_character_damage(target, target_side, hit.damage, flags, master, random)
+}
+
+fn apply_character_damage(
+    target: &mut CharacterBattle,
+    target_side: Side,
+    damage: f32,
+    flags: u32,
+    master: &MasterData,
+    random: &mut Random,
+) -> Result<AppliedHit, Error> {
+    validate_hit(&target.hp, damage)?;
+    if target.hp.current_hp > 0.0 && damage >= target.hp.current_hp {
         for state in &mut target.ability_states {
             if state.ability_id == 0 {
                 continue;
@@ -133,11 +165,11 @@ pub fn apply_character_hit(
                 if activated {
                     ability::mark_activated(state);
                 }
-                return apply_hit(&mut target.hp, target_side, hit, activated);
+                return apply_damage(&mut target.hp, target_side, damage, flags, activated);
             }
         }
     }
-    apply_hit(&mut target.hp, target_side, hit, false)
+    apply_damage(&mut target.hp, target_side, damage, flags, false)
 }
 
 pub struct Attacker<'a> {
@@ -160,6 +192,56 @@ pub struct HitSequence<'a> {
     pub drops: &'a mut Drops,
 }
 
+/// Applies a generated Skill hit using only flags supplied by its battle path.
+pub fn apply_skill_hit(
+    defender: Defender<'_>,
+    damage: f32,
+    flags: u32,
+    master: &MasterData,
+    drops: &mut Drops,
+    random: &mut Random,
+) -> Result<AppliedHit, Error> {
+    apply_defender_hit(defender, damage, flags, master, drops, random)
+}
+
+fn apply_defender_hit(
+    defender: Defender<'_>,
+    damage: f32,
+    flags: u32,
+    master: &MasterData,
+    drops: &mut Drops,
+    random: &mut Random,
+) -> Result<AppliedHit, Error> {
+    let side = if defender.enemy.is_some() {
+        Side::Enemy
+    } else {
+        Side::Ally
+    };
+    let mut next_random = random.clone();
+    let mut target = defender.character.clone();
+    let applied =
+        apply_character_damage(&mut target, side, damage, flags, master, &mut next_random)?;
+    if applied.knocked_out
+        && let Some(enemy) = defender.enemy
+    {
+        drops.first_zero_hp(
+            enemy.wave,
+            enemy.final_wave,
+            enemy.plan,
+            enemy.object_type,
+            &mut next_random,
+        )?;
+    }
+    *defender.gauge = gauge::add(
+        *defender.gauge,
+        applied.defender_gauge_gain,
+        gauge::limit(&target),
+    );
+    *defender.character = target;
+    *random = next_random;
+    Ok(applied)
+}
+
 /// The caller provides one resolved damage input for each landed target occurrence.
 pub fn execute_hit(
     attacker: Attacker<'_>,
@@ -171,10 +253,10 @@ pub fn execute_hit(
     let Some(input) = input else {
         return Ok(None);
     };
-    let side = if defender.enemy.is_some() {
-        Side::Enemy
+    let flags = if defender.enemy.is_none() {
+        gauge::DAMAGE_RECEIVED_FLAG
     } else {
-        Side::Ally
+        0
     };
     let mut next_combo = *sequence.combo;
     let mut next_random = sequence.random.clone();
@@ -189,30 +271,19 @@ pub fn execute_hit(
     else {
         return Ok(None);
     };
-    let mut target = defender.character.clone();
-    let applied = apply_character_hit(&mut target, side, hit, master, &mut next_random)?;
-    if applied.knocked_out
-        && let Some(enemy) = defender.enemy
-    {
-        sequence.drops.first_zero_hp(
-            enemy.wave,
-            enemy.final_wave,
-            enemy.plan,
-            enemy.object_type,
-            &mut next_random,
-        )?;
-    }
+    let applied = apply_defender_hit(
+        defender,
+        hit.damage,
+        flags,
+        master,
+        sequence.drops,
+        &mut next_random,
+    )?;
     *attacker.gauge = gauge::add(
         *attacker.gauge,
         hit.attacker_gauge_gain,
         gauge::limit(attacker.character),
     );
-    *defender.gauge = gauge::add(
-        *defender.gauge,
-        applied.defender_gauge_gain,
-        gauge::limit(&target),
-    );
-    *defender.character = target;
     *sequence.combo = next_combo;
     *sequence.random = next_random;
     Ok(Some(applied))
