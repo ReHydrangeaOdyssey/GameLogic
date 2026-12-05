@@ -27,12 +27,79 @@ fn packed_reference_boundaries() {
 }
 
 #[test]
+fn final_wave_reserves_its_last_slot_for_normal_enemies_or_poor_boxes() {
+    use game_logic::quest::{
+        drops::Drops,
+        placement::{Drop, Enemy, EnemyObjectType, FixedEnemy, Placement, prepare},
+    };
+    let fixed = |id: u32, last_item: u32| FixedEnemy {
+        enemy: Enemy {
+            id,
+            drop: (1..=last_item)
+                .map(|item| {
+                    (
+                        item,
+                        Drop {
+                            probability: 1.0,
+                            count: 1,
+                        },
+                    )
+                })
+                .collect(),
+        },
+        slot: id as u8,
+        multi: vec![],
+    };
+    let rich = fixed(1, 4);
+    let poor = fixed(2, 1);
+    let types = [(1, EnemyObjectType::RichBox), (2, EnemyObjectType::PoorBox)].into();
+    let rich_only = prepare(&[Placement::Fixed(vec![rich.clone()])], 0, 1).unwrap();
+    assert!(!rich_only.guaranteed_drop_reserved(&types).unwrap());
+
+    let mut plan = prepare(&[Placement::Fixed(vec![rich, poor])], 0, 1).unwrap();
+    assert!(plan.guaranteed_drop_reserved(&types).unwrap());
+    assert!(
+        plan.guaranteed_drop_reserved(&[(2, EnemyObjectType::PoorBox)].into())
+            .is_err()
+    );
+    let mut drops = Drops::new(true);
+    let mut expected_random = plan.random.clone();
+    for _ in 0..4 {
+        expected_random.probability(1.0);
+    }
+    drops
+        .first_zero_hp(
+            1,
+            1,
+            &plan.waves[0][0],
+            EnemyObjectType::RichBox,
+            &mut plan.random,
+        )
+        .unwrap();
+    assert_eq!(drops.results().len(), 3);
+    assert!(!drops.claimed());
+    assert_eq!(plan.random.state(), expected_random.state());
+    drops
+        .first_zero_hp(
+            1,
+            1,
+            &plan.waves[0][1],
+            EnemyObjectType::PoorBox,
+            &mut plan.random,
+        )
+        .unwrap();
+    assert_eq!(drops.results().len(), 4);
+    assert_eq!(drops.results()[3].enemy_position, 2);
+    assert!(drops.claimed());
+}
+
+#[test]
 fn restored_drop_ledger_skips_previously_evaluated_instances() {
     use game_logic::{
         pseudorandom::Random,
         quest::{
             drops::{Award, Drops},
-            placement::{Drop, Enemy, PlannedEnemy},
+            placement::{Drop, Enemy, EnemyObjectType, PlannedEnemy},
         },
     };
 
@@ -63,14 +130,20 @@ fn restored_drop_ledger_skips_previously_evaluated_instances() {
         occupied_slots: vec![3],
         source_candidate_index: None,
     };
-    ledger.first_zero_hp(1, 2, &enemy, &mut random).unwrap();
+    ledger
+        .first_zero_hp(1, 2, &enemy, EnemyObjectType::Normal, &mut random)
+        .unwrap();
     enemy.slot = 4;
-    ledger.first_zero_hp(1, 2, &enemy, &mut random).unwrap();
+    ledger
+        .first_zero_hp(1, 2, &enemy, EnemyObjectType::Normal, &mut random)
+        .unwrap();
     assert_eq!(random.state(), u64::MAX);
     assert_eq!(ledger.results(), std::slice::from_ref(&award));
 
     enemy.slot = 5;
-    ledger.first_zero_hp(1, 2, &enemy, &mut random).unwrap();
+    ledger
+        .first_zero_hp(1, 2, &enemy, EnemyObjectType::Normal, &mut random)
+        .unwrap();
     assert_ne!(random.state(), u64::MAX);
     assert_eq!(ledger.results()[1].enemy_position, 5);
     assert_eq!(ledger.results()[1].count, count);

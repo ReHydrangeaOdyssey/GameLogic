@@ -1,4 +1,4 @@
-use super::placement::{BOARD_SIZE, PlannedEnemy};
+use super::placement::{BOARD_SIZE, EnemyObjectType, PlannedEnemy};
 use crate::{Error, pseudorandom::Random};
 use std::collections::BTreeSet;
 
@@ -79,6 +79,7 @@ impl Drops {
         wave: u32,
         final_wave: u32,
         enemy: &PlannedEnemy,
+        object_type: EnemyObjectType,
         random: &mut Random,
     ) -> Result<(), Error> {
         if wave == 0 || wave > final_wave {
@@ -99,7 +100,10 @@ impl Drops {
         for (&item_id, drop) in &enemy.enemy.drop {
             // Each item consumes its probability draw even when the capacity is exhausted.
             let won = random.probability(drop.probability);
-            let guaranteed = wave == final_wave && drop.probability == 1.0;
+            let guaranteed = self.reserved
+                && wave == final_wave
+                && object_type.qualifies_for_guaranteed_drop()
+                && drop.probability == 1.0;
             let capacity = if self.reserved && !self.claimed && !guaranteed {
                 RESERVED_CAPACITY
             } else {

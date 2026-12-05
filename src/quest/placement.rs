@@ -47,7 +47,44 @@ pub struct Plan {
     pub waves: Vec<Vec<PlannedEnemy>>,
     pub panels: [Panel; PANEL_COUNT],
     pub random: Random,
-    pub guaranteed_drop_reserved: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnemyObjectType {
+    Normal,
+    RichBox,
+    PoorBox,
+}
+
+impl EnemyObjectType {
+    pub(super) fn qualifies_for_guaranteed_drop(self) -> bool {
+        matches!(self, Self::Normal | Self::PoorBox)
+    }
+}
+
+impl Plan {
+    pub fn guaranteed_drop_reserved(
+        &self,
+        object_types: &BTreeMap<u32, EnemyObjectType>,
+    ) -> Result<bool, Error> {
+        let final_wave = self
+            .waves
+            .last()
+            .ok_or(Error::InvalidValue("missing final Quest Wave"))?;
+        let mut reserved = false;
+        for enemy in final_wave {
+            let object_type = object_types
+                .get(&enemy.enemy.id)
+                .ok_or(Error::InvalidValue("missing Quest enemy object type"))?;
+            reserved |= object_type.qualifies_for_guaranteed_drop()
+                && enemy
+                    .enemy
+                    .drop
+                    .values()
+                    .any(|drop| drop.probability == 1.0);
+        }
+        Ok(reserved)
+    }
 }
 
 impl Placement {
@@ -175,20 +212,10 @@ pub fn prepare(waves: &[Placement], seed: u64, first_enemy_instance: u32) -> Res
         }
         plans.push(plan);
     }
-    let guaranteed_drop_reserved = plans.last().is_some_and(|wave| {
-        wave.iter().any(|enemy| {
-            enemy
-                .enemy
-                .drop
-                .values()
-                .any(|drop| drop.probability == 1.0)
-        })
-    });
     let panels = std::array::from_fn(|_| Panel::draw(&mut random));
     Ok(Plan {
         waves: plans,
         panels,
         random,
-        guaranteed_drop_reserved,
     })
 }
