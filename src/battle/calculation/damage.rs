@@ -122,6 +122,31 @@ pub fn fixed(value: f32, increase: f32, numeric_code: u32, reduction: f32) -> Re
     finish(value * increase, reduction)
 }
 
+/// Resolves one generated Quest FIXED Skill hit.
+/// The caller supplies the value after Formation and the resolved fixed-damage Ability multiplier.
+pub fn quest_fixed_hit(
+    formation_value: f32,
+    ability_multiplier: f32,
+    double_damage_probability: Option<f32>,
+    reduction: f32,
+    random: &mut Random,
+) -> Result<f32, Error> {
+    validate(&[formation_value, ability_multiplier, reduction])?;
+    if let Some(probability) = double_damage_probability {
+        crate::rate(probability)?;
+    }
+    let mut next_random = random.clone();
+    let doubled = double_damage_probability.is_some_and(|p| next_random.probability(p));
+    // D = ((Formation value × Ability multiplier) × HIT multiplier) × max(0, 1 - reduction).
+    let hit_multiplier = if doubled { 2.0 } else { 1.0 };
+    let result = finish(
+        (formation_value * ability_multiplier) * hit_multiplier,
+        reduction,
+    )?;
+    *random = next_random;
+    Ok(result)
+}
+
 /// Numeric weapon values are deliberately not inferred from CSV attribute names.
 pub fn weapon_affinity(code: u32, weapon: u8) -> Result<f32, Error> {
     if !(1..=4).contains(&weapon) {

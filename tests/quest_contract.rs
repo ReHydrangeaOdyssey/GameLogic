@@ -12,6 +12,30 @@ fn supplied_damage_equations() {
 }
 
 #[test]
+fn quest_fixed_hit_doubles_before_reduction_and_consumes_only_the_hit_check() {
+    use game_logic::{damage::quest_fixed_hit, pseudorandom::Random};
+    let mut random = Random::from_state(42);
+    assert_eq!(
+        quest_fixed_hit(160_000.0, 1.5, None, 0.25, &mut random),
+        Ok(180_000.0)
+    );
+    assert_eq!(random.state(), 42);
+    let mut expected = random.clone();
+    let mut outcomes = [false; 2];
+    for _ in 0..16 {
+        let doubled = expected.probability(0.5);
+        outcomes[usize::from(doubled)] = true;
+        let damage = if doubled { 360_000.0 } else { 180_000.0 };
+        assert_eq!(
+            quest_fixed_hit(160_000.0, 1.5, Some(0.5), 0.25, &mut random),
+            Ok(damage)
+        );
+        assert_eq!(random.state(), expected.state());
+    }
+    assert_eq!(outcomes, [true, true]);
+}
+
+#[test]
 fn quest_queue_boundaries() {
     fixture::queue_contract();
 }
