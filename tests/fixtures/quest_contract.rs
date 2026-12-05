@@ -116,7 +116,7 @@ fn timing_and_recovery_contract() {
         model::*,
         quest::{
             gauge, healing,
-            order::{self, InitialActor, Timing},
+            order::{self, InitialActor, Timing, WaveActor},
             status,
         },
     };
@@ -144,6 +144,41 @@ fn timing_and_recovery_contract() {
     .unwrap();
     assert_eq!(first.score, second.score);
     assert_eq!((first.remaining, second.remaining), (0., 1.));
+    fn actor(slot: u8, hp: f32, timing: &mut Timing) -> WaveActor<'_> {
+        WaveActor {
+            formation_slot: slot,
+            hp,
+            input: InitialActor {
+                timing,
+                attack: 100.,
+                defense: 100.,
+                base_attack: 100.,
+            },
+        }
+    }
+    let mut lower_slot = Timing::new(3, 3).unwrap();
+    let mut higher_slot = Timing::new(3, 3).unwrap();
+    let mut defeated = Timing::new(3, 3).unwrap();
+    let mut actual = Random::from_state(42);
+    let mut expected = actual.clone();
+    expected.next_bounded(4);
+    expected.next_bounded(4);
+    order::initialize_wave(
+        &mut [],
+        &mut [
+            actor(5, 10., &mut higher_slot),
+            actor(2, 0., &mut defeated),
+            actor(1, 10., &mut lower_slot),
+        ],
+        true,
+        &mut actual,
+    )
+    .unwrap();
+    assert_eq!(actual.state(), expected.state());
+    assert_eq!(
+        (lower_slot.remaining, higher_slot.remaining, defeated.score),
+        (1., 2., 0.)
+    );
     let mut random = Random::from_state(42);
     assert_eq!(
         order::rewait(3, 8, 100., &mut random).unwrap().to_bits(),

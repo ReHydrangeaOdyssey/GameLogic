@@ -102,6 +102,55 @@ pub fn initialize(
     Ok(())
 }
 
+pub struct WaveActor<'a> {
+    pub formation_slot: u8,
+    pub hp: f32,
+    pub input: InitialActor<'a>,
+}
+
+/// Call after opening effects. Later waves pass only the newly initialized enemies.
+pub fn initialize_wave<'a>(
+    allies: &mut [WaveActor<'a>],
+    enemies: &mut [WaveActor<'a>],
+    enemies_only: bool,
+    random: &mut Random,
+) -> Result<(), Error> {
+    if enemies_only && !allies.is_empty() {
+        return Err(Error::InvalidValue(
+            "carried allies cannot be initialized again",
+        ));
+    }
+    for actor in allies.iter().chain(enemies.iter()) {
+        super::nonnegative(actor.hp, "Quest current HP")?;
+    }
+    let mut eligible: Vec<_> = allies
+        .iter_mut()
+        .map(|actor| (false, actor))
+        .chain(enemies.iter_mut().map(|actor| (true, actor)))
+        .filter(|(_, actor)| actor.hp > 0.0)
+        .collect();
+    eligible.sort_by_key(|(enemy, actor)| (*enemy, actor.formation_slot));
+    let mut inputs: Vec<_> = eligible
+        .into_iter()
+        .map(|(_, actor)| InitialActor {
+            timing: actor.input.timing,
+            attack: actor.input.attack,
+            defense: actor.input.defense,
+            base_attack: actor.input.base_attack,
+        })
+        .collect();
+    initialize(&mut inputs, enemies_only, random)?;
+    for actor in allies
+        .iter_mut()
+        .chain(enemies.iter_mut())
+        .filter(|actor| actor.hp == 0.0)
+    {
+        actor.input.timing.score = 0.0;
+        actor.input.timing.set(0.0)?;
+    }
+    Ok(())
+}
+
 pub fn rewait(
     speed: u8,
     living: usize,
