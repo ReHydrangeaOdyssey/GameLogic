@@ -1030,3 +1030,38 @@ fn quest_ally_skill_keeps_frozen_slot_through_gauge_changes() {
     assert_eq!(actor.skill_state.activation_count, 1);
     assert_eq!(actor.uf_skill_state.unwrap().activation_count, 1);
 }
+
+#[test]
+fn quest_next_attack_buff_combines_increments_and_consumes_only_captured_sources() {
+    use game_logic::{
+        model::{CharacterBattle, SkillBattleState},
+        quest::next_attack::NextAttackBuffs,
+    };
+    let slot = |id| SkillBattleState {
+        skill_id: id,
+        activation_count: 0,
+    };
+    let actor = CharacterBattle {
+        skill_state: slot(3),
+        uf_skill_state: Some(slot(1)),
+        ..Default::default()
+    };
+    let mut buffs = NextAttackBuffs::default();
+    assert!(buffs.apply(&actor, 3, 2, 0.).unwrap());
+    let first = buffs.begin_action();
+    assert!(!buffs.apply(&actor, 3, 7, 0.5).unwrap());
+    assert!(buffs.apply(&actor, 1, 3, 0.).unwrap());
+    assert!((buffs.begin_action().multiplier() - 2.05).abs() < 0.000001);
+    assert!((first.multiplier() - 1.35).abs() < 0.000001);
+    buffs.complete_action(first);
+    assert!((buffs.begin_action().multiplier() - 1.7).abs() < 0.000001);
+    let old = buffs.begin_action();
+    buffs.clear_on_defeat();
+    assert!(buffs.apply(&actor, 1, 1, 0.).unwrap());
+    buffs.complete_action(old);
+    assert!(!buffs.can_apply(&actor, 1));
+    let neutral = buffs.begin_action();
+    assert_eq!(neutral.multiplier(), 1.);
+    buffs.complete_action(neutral);
+    assert!(buffs.can_apply(&actor, 1));
+}

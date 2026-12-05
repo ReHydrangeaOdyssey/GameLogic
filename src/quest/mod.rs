@@ -2,6 +2,7 @@
 pub mod drops;
 pub mod gauge;
 pub mod healing;
+pub mod next_attack;
 pub mod normal_attack;
 pub mod order;
 pub mod placement;
