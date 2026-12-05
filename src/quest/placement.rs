@@ -7,7 +7,7 @@ pub const BOARD_SIZE: u8 = 9;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drop {
     pub probability: f32,
-    pub count: u32,
+    pub count: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +94,7 @@ fn validate_enemy(enemy: &Enemy) -> Result<(), Error> {
     }
     for item in enemy.drop.values() {
         super::rate(item.probability)?;
-        if item.count == 0 {
+        if !(1..=super::MAX_DROP_AMOUNT).contains(&item.count) {
             return Err(Error::InvalidValue("drop count"));
         }
     }

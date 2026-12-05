@@ -10,7 +10,7 @@ pub struct Award {
     pub wave_index: u32,
     pub enemy_position: u8,
     pub item_id: u32,
-    pub count: u32,
+    pub count: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,7 +52,7 @@ impl Drops {
         }
         for drop in enemy.enemy.drop.values() {
             super::rate(drop.probability)?;
-            if drop.count == 0 {
+            if !(1..=super::MAX_DROP_AMOUNT).contains(&drop.count) {
                 return Err(Error::InvalidValue("drop count"));
             }
         }
