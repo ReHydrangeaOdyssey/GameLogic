@@ -1,4 +1,9 @@
-use super::{Combo, Panel, gauge, queue::Side};
+use super::{
+    Combo, Panel,
+    drops::{Drops, RewardTarget},
+    gauge,
+    queue::{SKILL_ONE_GAUGE, Side},
+};
 use crate::{
     Error, ability,
     damage::{self, Normal},
@@ -130,4 +135,94 @@ pub fn apply_character_hit(
         }
     }
     apply_hit(&mut target.hp, target_side, hit, false)
+}
+
+pub struct Attacker<'a> {
+    pub side: Side,
+    pub panel: Panel,
+    pub character: &'a CharacterBattle,
+    pub gauge: &'a mut u16,
+}
+
+pub struct Defender<'a> {
+    pub character: &'a mut CharacterBattle,
+    pub gauge: &'a mut u16,
+    /// A present target identifies the enemy's fixed Wave placement and reward data.
+    pub enemy: Option<RewardTarget<'a>>,
+}
+
+pub struct HitSequence<'a> {
+    pub combo: &'a mut Combo,
+    pub random: &'a mut Random,
+    pub drops: &'a mut Drops,
+}
+
+fn gauge_limit(character: &CharacterBattle) -> u16 {
+    // Gauge capacity = 100 × the number of non-empty Skill slots.
+    let skill1 = u16::from(character.skill_state.skill_id != 0);
+    let skill2 = u16::from(
+        character
+            .uf_skill_state
+            .as_ref()
+            .is_some_and(|state| state.skill_id != 0),
+    );
+    SKILL_ONE_GAUGE * (skill1 + skill2)
+}
+
+/// The caller provides one resolved damage input for each landed target occurrence.
+pub fn execute_hit(
+    attacker: Attacker<'_>,
+    defender: Defender<'_>,
+    input: Option<Normal>,
+    master: &MasterData,
+    sequence: HitSequence<'_>,
+) -> Result<Option<AppliedHit>, Error> {
+    let Some(input) = input else {
+        return Ok(None);
+    };
+    let side = if defender.enemy.is_some() {
+        Side::Enemy
+    } else {
+        Side::Ally
+    };
+    let mut next_combo = *sequence.combo;
+    let mut next_random = sequence.random.clone();
+    let Some(hit) = resolve_hit(
+        attacker.side,
+        true,
+        attacker.panel,
+        input,
+        &mut next_combo,
+        &mut next_random,
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut target = defender.character.clone();
+    let applied = apply_character_hit(&mut target, side, hit, master, &mut next_random)?;
+    if applied.knocked_out
+        && let Some(enemy) = defender.enemy
+    {
+        sequence.drops.first_zero_hp(
+            enemy.wave,
+            enemy.final_wave,
+            enemy.plan,
+            enemy.object_type,
+            &mut next_random,
+        )?;
+    }
+    *attacker.gauge = gauge::add(
+        *attacker.gauge,
+        hit.attacker_gauge_gain,
+        gauge_limit(attacker.character),
+    );
+    *defender.gauge = gauge::add(
+        *defender.gauge,
+        applied.defender_gauge_gain,
+        gauge_limit(&target),
+    );
+    *defender.character = target;
+    *sequence.combo = next_combo;
+    *sequence.random = next_random;
+    Ok(Some(applied))
 }

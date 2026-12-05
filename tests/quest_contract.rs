@@ -842,3 +842,95 @@ fn quest_survival_ability_consumes_one_roll_and_activation_even_when_hp_loss_is_
     );
     assert_eq!(random.state(), expected.state());
 }
+
+#[test]
+fn quest_normal_hit_commits_gauge_hp_and_first_defeat_together() {
+    use game_logic::{
+        damage::Normal,
+        master_data::MasterData,
+        model::*,
+        pseudorandom::Random,
+        quest::{
+            Combo, Panel,
+            drops::{Drops, RewardTarget},
+            normal_attack::*,
+            placement::{Drop, Enemy, EnemyObjectType, PlannedEnemy},
+            queue::Side,
+        },
+    };
+    let attacker = CharacterBattle {
+        skill_state: SkillBattleState {
+            skill_id: 1,
+            activation_count: 0,
+        },
+        ..Default::default()
+    };
+    let mut target = CharacterBattle {
+        hp: HitPoints {
+            max_hp: 10.,
+            current_hp: 10.,
+        },
+        ..Default::default()
+    };
+    let (mut attacker_gauge, mut target_gauge) = (95, 0);
+    let plan = PlannedEnemy {
+        instance_id: 2,
+        slot: 1,
+        occupied_slots: vec![1],
+        source_candidate_index: None,
+        enemy: Enemy {
+            id: 7,
+            drop: [(
+                2,
+                Drop {
+                    probability: 1.,
+                    count: 2,
+                },
+            )]
+            .into(),
+        },
+    };
+    let input = Normal {
+        attack: 1000.,
+        defense: 0.,
+        hp_bonus: 0.,
+        multipliers: [1.; 6],
+        tray: 1.,
+        reduction: 0.,
+    };
+    let mut combo = Combo::default();
+    let mut rng = Random::from_state(42);
+    let mut drops = Drops::new(false);
+    let master = MasterData::new(ProcessedMasterData::default()).unwrap();
+    let result = execute_hit(
+        Attacker {
+            side: Side::Ally,
+            panel: Panel::None,
+            character: &attacker,
+            gauge: &mut attacker_gauge,
+        },
+        Defender {
+            character: &mut target,
+            gauge: &mut target_gauge,
+            enemy: Some(RewardTarget {
+                wave: 1,
+                final_wave: 1,
+                plan: &plan,
+                object_type: EnemyObjectType::Normal,
+            }),
+        },
+        Some(input),
+        &master,
+        HitSequence {
+            combo: &mut combo,
+            random: &mut rng,
+            drops: &mut drops,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(result.knocked_out);
+    assert_eq!(target.hp.current_hp, 0.);
+    assert_eq!((attacker_gauge, target_gauge, combo.value()), (100, 0, 1));
+    assert_eq!(drops.results()[0].count, 2);
+}
