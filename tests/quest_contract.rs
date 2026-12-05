@@ -382,11 +382,39 @@ fn quest_wave_end_waits_for_poor_boxes_and_prioritizes_enemy_defeat() {
     );
     boundary.enemies = &[];
     assert_eq!(state.advance(&boundary, &mut queues).0, Decision::Defeat);
+    assert_eq!(state.advance(&boundary, &mut queues).0, Decision::Wait);
+    assert!(state.begin_next_wave(&mut queues).is_err());
     boundary.last_wave = true;
+    let mut final_wave = WaveEnd::default();
     assert_eq!(
-        state.advance(&boundary, &mut queues).0,
+        final_wave.advance(&boundary, &mut queues).0,
+        Decision::BeginPreparation
+    );
+    assert_eq!(
+        final_wave.advance(&boundary, &mut queues).0,
         Decision::QuestClear
     );
+    assert_eq!(final_wave.advance(&boundary, &mut queues).0, Decision::Wait);
+    assert!(final_wave.begin_next_wave(&mut queues).is_err());
+    boundary.last_wave = false;
+    boundary.ally_alive = true;
+    let mut intermediate = WaveEnd::default();
+    assert_eq!(
+        intermediate.advance(&boundary, &mut queues).0,
+        Decision::BeginPreparation
+    );
+    assert_eq!(
+        intermediate.advance(&boundary, &mut queues).0,
+        Decision::NextWave
+    );
+    assert_eq!(
+        intermediate.advance(&boundary, &mut queues).0,
+        Decision::Wait
+    );
+    intermediate.begin_next_wave(&mut queues).unwrap();
+    assert!(intermediate.begin_next_wave(&mut queues).is_err());
+    assert_eq!(queues.panels(), &[Panel::DamageDouble; PANEL_COUNT]);
+    assert_eq!(queues.enemy_registration_remaining(), 1.5);
 }
 
 #[test]

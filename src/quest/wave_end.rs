@@ -42,6 +42,7 @@ pub enum Decision {
 pub struct WaveEnd {
     preparing: bool,
     cancelled: VecDeque<(u32, Side)>,
+    outcome: Option<Decision>,
 }
 
 impl WaveEnd {
@@ -50,7 +51,16 @@ impl WaveEnd {
         boundary: &Boundary<'_>,
         queues: &mut Queues,
     ) -> (Decision, VecDeque<(u32, Side)>) {
+        if self.outcome.is_some() {
+            return (Decision::Wait, VecDeque::new());
+        }
         let decision = self.evaluate(boundary, queues.normal().is_empty());
+        if matches!(
+            decision,
+            Decision::NextWave | Decision::QuestClear | Decision::Defeat
+        ) {
+            self.outcome = Some(decision.clone());
+        }
         let cancelled = match decision {
             Decision::BeginPreparation => {
                 self.cancelled = queues.stop_registration();
@@ -67,6 +77,15 @@ impl WaveEnd {
             _ => VecDeque::new(),
         };
         (decision, cancelled)
+    }
+
+    pub fn begin_next_wave(&mut self, queues: &mut Queues) -> Result<(), Error> {
+        if self.outcome != Some(Decision::NextWave) {
+            return Err(Error::InvalidValue("Quest Wave does not allow advancement"));
+        }
+        queues.next_wave();
+        *self = Self::default();
+        Ok(())
     }
 
     fn evaluate(&mut self, boundary: &Boundary<'_>, normal_queue_empty: bool) -> Decision {
