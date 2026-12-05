@@ -1,5 +1,7 @@
 use super::queue::Side;
 
+pub const DAMAGE_RECEIVED_FLAG: u32 = 1 << 5;
+
 pub fn normal_hit(side: Side, combo_before: u8) -> u16 {
     match (side, combo_before) {
         (Side::Enemy, _) | (_, 0..=3) => 10,
@@ -9,7 +11,7 @@ pub fn normal_hit(side: Side, combo_before: u8) -> u16 {
     }
 }
 pub fn damage_received(side: Side, flags: u32, damage: f32) -> u16 {
-    if side == Side::Ally && flags & 32 != 0 && damage > 0. {
+    if side == Side::Ally && flags & DAMAGE_RECEIVED_FLAG != 0 && damage > 0. {
         20
     } else {
         0

@@ -740,3 +740,41 @@ fn quest_normal_hit_uses_new_combo_for_damage_and_prior_combo_for_gauge() {
     .unwrap();
     assert_eq!(next.attacker_gauge_gain, 12);
 }
+
+#[test]
+fn quest_normal_damage_uses_survival_adjusted_damage_for_hp_and_gauge() {
+    use game_logic::{
+        model::HitPoints,
+        quest::{
+            normal_attack::{Hit, apply_hit},
+            queue::Side,
+        },
+    };
+    for (hp, survival, expected_hp, effective, gauge) in [
+        (10., true, 1., 9., 20),
+        (1., true, 1., 0., 0),
+        (0.5, true, 0.5, 0., 0),
+        (0.5, false, 0., 20., 20),
+        (33_554_432., true, 1., 33_554_432., 20),
+    ] {
+        let damage = 20_f32.max(hp);
+        let mut health = HitPoints {
+            max_hp: hp,
+            current_hp: hp,
+        };
+        let result = apply_hit(
+            &mut health,
+            Side::Ally,
+            Hit {
+                damage,
+                attacker_gauge_gain: 10,
+            },
+            survival,
+        )
+        .unwrap();
+        assert_eq!(health.current_hp, expected_hp);
+        assert_eq!(result.effective_damage, effective);
+        assert_eq!(result.defender_gauge_gain, gauge);
+        assert_eq!(result.knocked_out, expected_hp == 0.);
+    }
+}
