@@ -9,6 +9,7 @@ pub mod placement;
 pub mod queue;
 pub mod skill_targets;
 pub mod status;
+pub mod targets;
 pub mod turn;
 pub mod wave_end;
 pub mod wave_entry;

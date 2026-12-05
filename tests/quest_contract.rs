@@ -1121,3 +1121,51 @@ fn quest_composite_skill_requires_an_independent_effect_candidate() {
     status::apply(&mut actor, StatusAbnormalityID::Silence);
     assert!(!can_activate(&actor, true, 3, 1, &[Heal(&injured)]));
 }
+
+#[test]
+fn quest_target_board_keeps_every_occupied_hit_in_formation_order() {
+    use game_logic::{
+        formation::Position,
+        model::CharacterAttribute,
+        quest::targets::{HitTarget, Occupant, TargetBoard},
+    };
+    let board = TargetBoard::new(&[
+        Occupant {
+            instance_id: 7,
+            occupied_slots: &[1, 2],
+        },
+        Occupant {
+            instance_id: 3,
+            occupied_slots: &[3],
+        },
+    ])
+    .unwrap();
+    let pos = |slot| Position::new(slot).unwrap();
+    let result = board
+        .normal_targets(CharacterAttribute::Slash, pos(1), None, false)
+        .unwrap();
+    assert_eq!(
+        result,
+        [
+            HitTarget {
+                slot: pos(3),
+                instance_id: 3,
+                first_for_instance: true
+            },
+            HitTarget {
+                slot: pos(2),
+                instance_id: 7,
+                first_for_instance: true
+            },
+            HitTarget {
+                slot: pos(1),
+                instance_id: 7,
+                first_for_instance: false
+            },
+        ]
+    );
+    let repeated = board.resolve_hits([pos(2), pos(2)]).unwrap();
+    assert_eq!(repeated.len(), 2);
+    assert!(!repeated[1].first_for_instance);
+    assert!(board.resolve_hits([pos(4)]).is_err());
+}
