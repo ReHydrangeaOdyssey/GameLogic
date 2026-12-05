@@ -96,6 +96,18 @@ pub struct Rate {
 }
 
 pub fn rate(input: Rate, samples: &mut impl Samples) -> Result<f32, Error> {
+    rate_before_cap(input, samples)?.finish(false)
+}
+
+/// Keeps one generated RATE hit pending until HIT-dependent modifiers have been resolved.
+pub struct PendingRateHit {
+    uncapped: f32,
+    extra: f32,
+    critical: f32,
+    reduction: f32,
+}
+
+pub fn rate_before_cap(input: Rate, samples: &mut impl Samples) -> Result<PendingRateHit, Error> {
     validate(&[
         input.attack,
         input.defense,
@@ -110,9 +122,37 @@ pub fn rate(input: Rate, samples: &mut impl Samples) -> Result<f32, Error> {
     // B=(ATK*sequence-DEF/3)*R; defense=0 for an explicitly resolved ignore effect.
     let base = (input.attack * input.sequence - input.defense / 3.0) * multiplier(samples)?;
     let adjusted = minimum_adjust(base, samples)?;
-    // D=(min(adjusted*skill*affinity*hit_modifier,99999)+extra)*critical*reduction.
-    let capped = (adjusted * input.skill * input.affinity * input.hit_modifier).min(MAX_DAMAGE);
-    finish((capped + input.extra) * input.critical, input.reduction)
+    // Uncapped = MinimumAdjust(B) × Skill × affinity × HIT modifier.
+    Ok(PendingRateHit {
+        uncapped: adjusted * input.skill * input.affinity * input.hit_modifier,
+        extra: input.extra,
+        critical: input.critical,
+        reduction: input.reduction,
+    })
+}
+
+impl PendingRateHit {
+    fn finish(self, doubled: bool) -> Result<f32, Error> {
+        // D = (min(uncapped × X, 99999) + extra) × critical × max(0, 1 - reduction).
+        let multiplier = if doubled { 2.0 } else { 1.0 };
+        let capped = (self.uncapped * multiplier).min(MAX_DAMAGE);
+        finish((capped + self.extra) * self.critical, self.reduction)
+    }
+
+    pub fn resolve_quest(
+        self,
+        double_damage_probability: Option<f32>,
+        random: &mut Random,
+    ) -> Result<f32, Error> {
+        if let Some(probability) = double_damage_probability {
+            crate::rate(probability)?;
+        }
+        let mut next_random = random.clone();
+        let doubled = double_damage_probability.is_some_and(|p| next_random.probability(p));
+        let damage = self.finish(doubled)?;
+        *random = next_random;
+        Ok(damage)
+    }
 }
 
 pub fn fixed(value: f32, increase: f32, numeric_code: u32, reduction: f32) -> Result<f32, Error> {

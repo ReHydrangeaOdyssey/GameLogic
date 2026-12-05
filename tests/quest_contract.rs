@@ -12,6 +12,41 @@ fn supplied_damage_equations() {
 }
 
 #[test]
+fn quest_rate_hit_keeps_double_damage_before_the_cap_and_extra_after_it() {
+    use game_logic::{
+        damage::{Rate, rate_before_cap},
+        pseudorandom::Random,
+    };
+    let input = Rate {
+        attack: 80_000.0,
+        defense: 0.0,
+        sequence: 1.0,
+        skill: 1.0,
+        affinity: 1.0,
+        hit_modifier: 1.0,
+        extra: 123.0,
+        critical: 1.0,
+        reduction: 0.5,
+    };
+    let mut random = Random::from_state(42);
+    let mut saw_double = false;
+    for _ in 0..16 {
+        let pending = rate_before_cap(input, &mut random).unwrap();
+        let mut expected = random.clone();
+        let doubled = expected.probability(0.5);
+        let damage = pending.resolve_quest(Some(0.5), &mut random).unwrap();
+        assert_eq!(random.state(), expected.state());
+        if doubled {
+            assert_eq!(damage, 50_061.0);
+            saw_double = true;
+        } else {
+            assert!(damage < 50_061.0);
+        }
+    }
+    assert!(saw_double);
+}
+
+#[test]
 fn quest_fixed_hit_doubles_before_reduction_and_consumes_only_the_hit_check() {
     use game_logic::{damage::quest_fixed_hit, pseudorandom::Random};
     let mut random = Random::from_state(42);
