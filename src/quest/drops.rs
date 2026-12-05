@@ -13,6 +13,12 @@ pub struct Award {
     pub count: u64,
 }
 
+pub struct StartingEnemy<'a> {
+    pub plan: &'a PlannedEnemy,
+    pub object_type: EnemyObjectType,
+    pub hp: f32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Drops {
     results: Vec<Award>,
@@ -74,6 +80,42 @@ impl Drops {
     pub fn claimed(&self) -> bool {
         self.claimed
     }
+    /// Applies the initial HP0 rewards after opening effects and timing initialization.
+    pub fn initialize_wave(
+        &mut self,
+        wave: u32,
+        final_wave: u32,
+        enemies: &[StartingEnemy<'_>],
+        random: &mut Random,
+    ) -> Result<(), Error> {
+        if wave == 0 || wave > final_wave {
+            return Err(Error::InvalidValue("drop wave"));
+        }
+        let mut positions = BTreeSet::new();
+        for enemy in enemies {
+            super::nonnegative(enemy.hp, "Quest current HP")?;
+            if !(1..=BOARD_SIZE).contains(&enemy.plan.slot) || !positions.insert(enemy.plan.slot) {
+                return Err(Error::InvalidValue("Quest enemy position"));
+            }
+        }
+        let mut defeated: Vec<_> = enemies.iter().filter(|enemy| enemy.hp == 0.0).collect();
+        defeated.sort_by_key(|enemy| enemy.plan.slot);
+        let mut staged = self.clone();
+        let mut next_random = random.clone();
+        for enemy in defeated {
+            staged.first_zero_hp(
+                wave,
+                final_wave,
+                enemy.plan,
+                enemy.object_type,
+                &mut next_random,
+            )?;
+        }
+        *self = staged;
+        *random = next_random;
+        Ok(())
+    }
+
     pub fn first_zero_hp(
         &mut self,
         wave: u32,

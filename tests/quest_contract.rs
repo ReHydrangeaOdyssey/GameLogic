@@ -147,6 +147,32 @@ fn restored_drop_ledger_skips_previously_evaluated_instances() {
     assert_ne!(random.state(), u64::MAX);
     assert_eq!(ledger.results()[1].enemy_position, 5);
     assert_eq!(ledger.results()[1].count, count);
+    let mut later = enemy.clone();
+    later.slot = 7;
+    let mut earlier = enemy.clone();
+    earlier.slot = 6;
+    let starting = [(0.0, &later), (1.0, &enemy), (0.0, &earlier)].map(|(hp, plan)| {
+        game_logic::quest::drops::StartingEnemy {
+            plan,
+            object_type: EnemyObjectType::Normal,
+            hp,
+        }
+    });
+    ledger
+        .initialize_wave(1, 2, &starting, &mut random)
+        .unwrap();
+    assert_eq!(
+        ledger.results()[2..]
+            .iter()
+            .map(|award| award.enemy_position)
+            .collect::<Vec<_>>(),
+        [6, 7]
+    );
+    let settled = random.state();
+    ledger
+        .initialize_wave(1, 2, &starting, &mut random)
+        .unwrap();
+    assert_eq!(random.state(), settled);
     assert!(Drops::from_checkpoint(vec![award], [(1, 4)].into(), false, false).is_err());
 }
 
