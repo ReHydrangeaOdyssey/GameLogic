@@ -286,3 +286,44 @@ fn quest_wave_entry_uses_order_draws_before_initial_zero_hp_rewards() {
     assert!(drops.evaluated().contains(&(1, 2)));
     assert_eq!(random.state(), expected.state());
 }
+
+#[test]
+fn quest_wave_end_waits_for_poor_boxes_and_prioritizes_enemy_defeat() {
+    use game_logic::quest::{placement::EnemyObjectType, wave_end::*};
+    let poor_box = Enemy {
+        instance_id: 2,
+        object_type: EnemyObjectType::PoorBox,
+        alive: true,
+        poor_box_processed: false,
+    };
+    let live_enemy = Enemy {
+        instance_id: 3,
+        object_type: EnemyObjectType::Normal,
+        alive: true,
+        poor_box_processed: false,
+    };
+    let mut state = WaveEnd::default();
+    let mut boundary = Boundary {
+        last_wave: false,
+        ally_alive: false,
+        enemies: &[poor_box],
+        turn_update_pending: true,
+        reactions_pending: false,
+        normal_queue_empty: true,
+        action_idle: true,
+        effects_idle: true,
+        living_units_idle: true,
+    };
+    assert_eq!(state.evaluate(&boundary), Decision::Wait);
+    boundary.turn_update_pending = false;
+    assert_eq!(state.evaluate(&boundary), Decision::BeginPreparation);
+    assert_eq!(state.evaluate(&boundary), Decision::BreakPoorBoxes(vec![2]));
+    boundary.enemies = &[];
+    assert_eq!(state.evaluate(&boundary), Decision::Defeat);
+    boundary.last_wave = true;
+    assert_eq!(state.evaluate(&boundary), Decision::QuestClear);
+    let revived = [live_enemy];
+    boundary.enemies = &revived;
+    assert_eq!(state.evaluate(&boundary), Decision::ResumeBattle);
+    assert_eq!(state.evaluate(&boundary), Decision::Defeat);
+}
