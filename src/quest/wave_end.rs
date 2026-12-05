@@ -1,8 +1,10 @@
 use super::{
     drops::Drops,
     placement::{EnemyObjectType, PlannedEnemy},
+    queue::{Queues, Side},
 };
 use crate::{Error, model::HitPoints, pseudorandom::Random};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy)]
 pub struct Enemy {
@@ -19,7 +21,6 @@ pub struct Boundary<'a> {
     pub enemies: &'a [Enemy],
     pub turn_update_pending: bool,
     pub reactions_pending: bool,
-    pub normal_queue_empty: bool,
     pub action_idle: bool,
     pub effects_idle: bool,
     pub living_units_idle: bool,
@@ -37,13 +38,38 @@ pub enum Decision {
     Defeat,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WaveEnd {
     preparing: bool,
+    cancelled: VecDeque<(u32, Side)>,
 }
 
 impl WaveEnd {
-    pub fn evaluate(&mut self, boundary: &Boundary<'_>) -> Decision {
+    pub fn advance(
+        &mut self,
+        boundary: &Boundary<'_>,
+        queues: &mut Queues,
+    ) -> (Decision, VecDeque<(u32, Side)>) {
+        let decision = self.evaluate(boundary, queues.normal().is_empty());
+        let cancelled = match decision {
+            Decision::BeginPreparation => {
+                self.cancelled = queues.stop_registration();
+                self.cancelled.clone()
+            }
+            Decision::ResumeBattle => {
+                queues.resume_registration();
+                std::mem::take(&mut self.cancelled)
+            }
+            Decision::Defeat => {
+                self.cancelled.clear();
+                queues.stop_registration()
+            }
+            _ => VecDeque::new(),
+        };
+        (decision, cancelled)
+    }
+
+    fn evaluate(&mut self, boundary: &Boundary<'_>, normal_queue_empty: bool) -> Decision {
         if boundary.turn_update_pending || boundary.reactions_pending {
             return Decision::Wait;
         }
@@ -67,7 +93,7 @@ impl WaveEnd {
             self.preparing = true;
             return Decision::BeginPreparation;
         }
-        if !(boundary.normal_queue_empty
+        if !(normal_queue_empty
             && boundary.action_idle
             && boundary.effects_idle
             && boundary.living_units_idle)

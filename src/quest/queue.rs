@@ -52,6 +52,7 @@ pub struct Queues {
     active_skill: Option<u32>,
     panels: [Panel; PANEL_COUNT],
     enemy_registration_remaining: f32,
+    accepting_actions: bool,
 }
 
 impl Queues {
@@ -62,6 +63,7 @@ impl Queues {
             active_skill: None,
             panels,
             enemy_registration_remaining: 1.5,
+            accepting_actions: true,
         }
     }
     pub fn normal(&self) -> &VecDeque<(u32, Side)> {
@@ -101,6 +103,9 @@ impl Queues {
         auto: bool,
         random: &mut Random,
     ) -> Result<Option<u32>, Error> {
+        if !self.accepting_actions {
+            return Ok(None);
+        }
         for (index, candidate) in candidates.iter().enumerate() {
             if candidate.instance_id == 0
                 || candidate.speed_current > 32
@@ -180,7 +185,8 @@ impl Queues {
         silenced: bool,
         gauge: u16,
     ) -> Result<(), Error> {
-        if instance == 0
+        if !self.accepting_actions
+            || instance == 0
             || !ally
             || !actable
             || silenced
@@ -278,10 +284,20 @@ impl Queues {
         std::mem::take(&mut self.normal)
     }
 
+    pub(super) fn stop_registration(&mut self) -> VecDeque<(u32, Side)> {
+        self.accepting_actions = false;
+        self.cancel_unstarted()
+    }
+
+    pub(super) fn resume_registration(&mut self) {
+        self.accepting_actions = true;
+    }
+
     pub fn next_wave(&mut self) {
         self.cancel_unstarted();
         self.active_skill = None;
         self.enemy_registration_remaining = 1.5;
+        self.accepting_actions = true;
     }
 }
 

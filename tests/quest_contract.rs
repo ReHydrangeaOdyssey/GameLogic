@@ -289,7 +289,15 @@ fn quest_wave_entry_uses_order_draws_before_initial_zero_hp_rewards() {
 
 #[test]
 fn quest_wave_end_waits_for_poor_boxes_and_prioritizes_enemy_defeat() {
-    use game_logic::quest::{placement::EnemyObjectType, wave_end::*};
+    use game_logic::{
+        pseudorandom::Random,
+        quest::{
+            PANEL_COUNT, Panel,
+            placement::EnemyObjectType,
+            queue::{Candidate, Queues, Side},
+            wave_end::*,
+        },
+    };
     let poor_box = Enemy {
         instance_id: 2,
         object_type: EnemyObjectType::PoorBox,
@@ -303,29 +311,82 @@ fn quest_wave_end_waits_for_poor_boxes_and_prioritizes_enemy_defeat() {
         poor_box_processed: false,
     };
     let mut state = WaveEnd::default();
+    let mut queues = Queues::new([Panel::DamageDouble; PANEL_COUNT]);
+    let mut random = Random::from_state(42);
+    let candidates = [Candidate {
+        instance_id: 1,
+        side: Side::Ally,
+        slot: 1,
+        ready: true,
+        actable: true,
+        manually_requested: true,
+        speed_current: 0,
+        base_attack: 100.,
+    }];
+    assert_eq!(
+        queues
+            .enqueue_ready(&candidates, false, &mut random)
+            .unwrap(),
+        Some(1)
+    );
     let mut boundary = Boundary {
         last_wave: false,
         ally_alive: false,
         enemies: &[poor_box],
         turn_update_pending: true,
         reactions_pending: false,
-        normal_queue_empty: true,
         action_idle: true,
         effects_idle: true,
         living_units_idle: true,
     };
-    assert_eq!(state.evaluate(&boundary), Decision::Wait);
+    assert_eq!(state.advance(&boundary, &mut queues).0, Decision::Wait);
     boundary.turn_update_pending = false;
-    assert_eq!(state.evaluate(&boundary), Decision::BeginPreparation);
-    assert_eq!(state.evaluate(&boundary), Decision::BreakPoorBoxes(vec![2]));
-    boundary.enemies = &[];
-    assert_eq!(state.evaluate(&boundary), Decision::Defeat);
-    boundary.last_wave = true;
-    assert_eq!(state.evaluate(&boundary), Decision::QuestClear);
+    let (decision, cancelled) = state.advance(&boundary, &mut queues);
+    assert_eq!(decision, Decision::BeginPreparation);
+    assert_eq!(
+        cancelled,
+        [(1, Side::Ally)]
+            .into_iter()
+            .collect::<std::collections::VecDeque<_>>()
+    );
+    assert_eq!(
+        queues
+            .enqueue_ready(&candidates, false, &mut random)
+            .unwrap(),
+        None
+    );
+    assert!(queues.request_skill(1, true, true, false, 100).is_err());
+    assert_eq!(random.state(), 42);
+    assert_eq!(
+        state.advance(&boundary, &mut queues).0,
+        Decision::BreakPoorBoxes(vec![2])
+    );
     let revived = [live_enemy];
     boundary.enemies = &revived;
-    assert_eq!(state.evaluate(&boundary), Decision::ResumeBattle);
-    assert_eq!(state.evaluate(&boundary), Decision::Defeat);
+    let (decision, resumable) = state.advance(&boundary, &mut queues);
+    assert_eq!(decision, Decision::ResumeBattle);
+    assert_eq!(resumable, cancelled);
+    assert_eq!(
+        queues
+            .enqueue_ready(&candidates, false, &mut random)
+            .unwrap(),
+        Some(1)
+    );
+    assert_eq!(queues.panels(), &[Panel::DamageDouble; PANEL_COUNT]);
+    assert_eq!(state.advance(&boundary, &mut queues).0, Decision::Defeat);
+    boundary.enemies = &[];
+    let mut state = WaveEnd::default();
+    assert_eq!(
+        state.advance(&boundary, &mut queues).0,
+        Decision::BeginPreparation
+    );
+    boundary.enemies = &[];
+    assert_eq!(state.advance(&boundary, &mut queues).0, Decision::Defeat);
+    boundary.last_wave = true;
+    assert_eq!(
+        state.advance(&boundary, &mut queues).0,
+        Decision::QuestClear
+    );
 }
 
 #[test]
