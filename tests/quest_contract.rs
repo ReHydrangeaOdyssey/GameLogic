@@ -819,10 +819,13 @@ fn quest_survival_ability_consumes_one_roll_and_activation_even_when_hp_loss_is_
             max_hp: 1.,
             current_hp: 0.5,
         },
-        ability_states: vec![AbilityBattleState {
-            ability_id: 1,
-            ..Default::default()
-        }],
+        ability_states: vec![
+            AbilityBattleState::default(),
+            AbilityBattleState {
+                ability_id: 1,
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     };
     let hit = Hit {
@@ -836,9 +839,10 @@ fn quest_survival_ability_consumes_one_roll_and_activation_even_when_hp_loss_is_
     assert!(landed.survived_at_one_hp);
     assert_eq!(landed.hp_loss, 0.);
     assert_eq!(landed.defender_gauge_gain, 0);
-    assert_eq!(actor.ability_states[0].activation_count, 1);
+    assert_eq!(actor.ability_states[0].activation_count, 0);
+    assert_eq!(actor.ability_states[1].activation_count, 1);
     assert_eq!(random.state(), expected.state());
-    actor.ability_states[0].activated_this_turn = false;
+    actor.ability_states[1].activated_this_turn = false;
     assert!(
         apply_character_hit(&mut actor, Side::Ally, hit, &master, &mut random)
             .unwrap()

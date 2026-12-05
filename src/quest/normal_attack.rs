@@ -120,6 +120,9 @@ pub fn apply_character_hit(
     validate_hit(&target.hp, hit.damage)?;
     if target.hp.current_hp > 0.0 && hit.damage >= target.hp.current_hp {
         for state in &mut target.ability_states {
+            if state.ability_id == 0 {
+                continue;
+            }
             let record = master.ability(state.ability_id)?;
             if record.effect_id == AbilityEffectID::SurviveAtOneHp
                 && record.activation_condition.condition_id == AbilityConditionID::LethalDamage
