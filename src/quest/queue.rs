@@ -1,4 +1,4 @@
-use super::{PANEL_COUNT, Panel, gauge};
+use super::{PANEL_COUNT, Panel, gauge, skill_targets::can_use_skill};
 use crate::{Error, model::CharacterBattle, pseudorandom::Random};
 use std::collections::VecDeque;
 
@@ -335,12 +335,6 @@ impl Queues {
         self.enemy_registration_remaining = 1.5;
         self.accepting_actions = true;
     }
-}
-
-fn can_use_skill(actor: &CharacterBattle, actable: bool) -> bool {
-    actable
-        && actor.hp.current_hp > 0.0
-        && !crate::status_abnormality::contains(actor, crate::model::StatusAbnormalityID::Silence)
 }
 
 pub fn advance_wait(remaining: f32, elapsed_seconds: f32, speed: u8) -> Result<f32, Error> {

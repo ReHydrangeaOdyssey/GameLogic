@@ -1075,3 +1075,49 @@ fn quest_next_attack_buff_combines_increments_and_consumes_only_captured_sources
     buffs.complete_action(neutral);
     assert!(buffs.can_apply(&actor, 1));
 }
+
+#[test]
+fn quest_composite_skill_requires_an_independent_effect_candidate() {
+    use game_logic::{
+        model::*,
+        quest::{
+            skill_targets::{EffectCandidates::*, can_activate},
+            status,
+        },
+    };
+    let mut actor = CharacterBattle {
+        hp: HitPoints {
+            max_hp: 100.,
+            current_hp: 100.,
+        },
+        skill_state: SkillBattleState {
+            skill_id: 3,
+            activation_count: 0,
+        },
+        ..Default::default()
+    };
+    let full = [actor.hp.clone()];
+    assert!(!can_activate(&actor, true, 3, 1, &[Heal(&full), DamageX2]));
+    assert!(can_activate(
+        &actor,
+        true,
+        3,
+        1,
+        &[
+            Heal(&full),
+            RemoveEffect {
+                any_effect_to_remove: true
+            }
+        ]
+    ));
+    let injured = [HitPoints {
+        max_hp: 100.,
+        current_hp: 50.,
+    }];
+    assert!(can_activate(&actor, true, 3, 1, &[Heal(&injured)]));
+    actor.skill_state.activation_count = 1;
+    assert!(!can_activate(&actor, true, 3, 1, &[Heal(&injured)]));
+    actor.skill_state.activation_count = 0;
+    status::apply(&mut actor, StatusAbnormalityID::Silence);
+    assert!(!can_activate(&actor, true, 3, 1, &[Heal(&injured)]));
+}

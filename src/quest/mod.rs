@@ -7,6 +7,7 @@ pub mod normal_attack;
 pub mod order;
 pub mod placement;
 pub mod queue;
+pub mod skill_targets;
 pub mod status;
 pub mod turn;
 pub mod wave_end;
