@@ -1052,6 +1052,16 @@ fn quest_next_attack_buff_combines_increments_and_consumes_only_captured_sources
     assert!(!buffs.apply(&actor, 3, 7, 0.5).unwrap());
     assert!(buffs.apply(&actor, 1, 3, 0.).unwrap());
     assert!((buffs.begin_action().multiplier() - 2.05).abs() < 0.000001);
+    let mut states: Vec<_> = buffs.states().collect();
+    let sources = |id| match id {
+        1 => Some((3, 0.)),
+        3 => Some((2, 0.)),
+        _ => None,
+    };
+    let restored = NextAttackBuffs::restore(&actor, &states, sources).unwrap();
+    assert_eq!(restored.states().collect::<Vec<_>>(), states);
+    states[0].damage_multiplier = f32::from_bits(states[0].damage_multiplier.to_bits() + 1);
+    assert!(NextAttackBuffs::restore(&actor, &states, sources).is_err());
     assert!((first.multiplier() - 1.35).abs() < 0.000001);
     buffs.complete_action(first);
     assert!((buffs.begin_action().multiplier() - 1.7).abs() < 0.000001);

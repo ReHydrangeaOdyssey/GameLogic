@@ -1,4 +1,7 @@
-use crate::{Error, model::CharacterBattle};
+use crate::{
+    Error,
+    model::{CharacterBattle, SkillNextAttackDamageState},
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +67,39 @@ impl NextAttackBuffs {
             },
         );
         Ok(true)
+    }
+
+    pub fn states(&self) -> impl Iterator<Item = SkillNextAttackDamageState> + '_ {
+        self.buffs
+            .iter()
+            .map(|(&source_skill_id, buff)| SkillNextAttackDamageState {
+                source_skill_id,
+                damage_multiplier: buff.multiplier,
+            })
+    }
+
+    /// Resolve only verified SELF_BUFF_NEXT_DAMAGE sources to their Skill level
+    /// and signed formation correction. No snapshot wire representation is assumed.
+    pub fn restore(
+        actor: &CharacterBattle,
+        states: &[SkillNextAttackDamageState],
+        resolve_source: impl Fn(u32) -> Option<(u8, f32)>,
+    ) -> Result<Self, Error> {
+        let mut result = Self::default();
+        if states.len() > 2 {
+            return Err(Error::InvalidValue("Quest saved next-attack sources"));
+        }
+        for state in states {
+            let id = state.source_skill_id;
+            let (level, power) =
+                resolve_source(id).ok_or(Error::InvalidValue("Quest saved next-attack source"))?;
+            if !result.apply(actor, id, level, power)?
+                || result.buffs[&id].multiplier.to_bits() != state.damage_multiplier.to_bits()
+            {
+                return Err(Error::InvalidValue("Quest saved next-attack multiplier"));
+            }
+        }
+        Ok(result)
     }
 
     pub fn begin_action(&self) -> ActionBuffs {

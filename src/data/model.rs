@@ -26,6 +26,11 @@ pub struct SkillBattleState {
     pub skill_id: u32,
     pub activation_count: u32,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkillNextAttackDamageState {
+    pub source_skill_id: u32,
+    pub damage_multiplier: f32,
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AbilityBattleState {
     pub ability_id: u32,
