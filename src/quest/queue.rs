@@ -25,6 +25,26 @@ pub struct Candidate {
     pub base_attack: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NormalReadiness {
+    Waiting,
+    Incapacitated,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NormalStart {
+    Waiting,
+    Discarded {
+        instance_id: u32,
+    },
+    Started {
+        instance_id: u32,
+        side: Side,
+        panel: Panel,
+    },
+}
+
 #[derive(Clone, Debug)]
 pub struct Queues {
     normal: VecDeque<(u32, Side)>,
@@ -192,14 +212,41 @@ impl Queues {
         self.active_skill = None;
     }
     pub fn pop_normal(&mut self, random: &mut Random) -> Result<Option<(u32, Panel)>, Error> {
+        match self.start_normal(NormalReadiness::Ready, random)? {
+            NormalStart::Started {
+                instance_id, panel, ..
+            } => Ok(Some((instance_id, panel))),
+            _ => Ok(None),
+        }
+    }
+    pub fn next_normal(&self) -> Option<(u32, Side)> {
+        self.normal.front().copied()
+    }
+    pub fn start_normal(
+        &mut self,
+        readiness: NormalReadiness,
+        random: &mut Random,
+    ) -> Result<NormalStart, Error> {
         if self.active_skill.is_some() || !self.skill.is_empty() {
             return Err(Error::InvalidValue("skill queue takes priority"));
         }
-        let Some((instance, _)) = self.normal.pop_front() else {
-            return Ok(None);
+        let Some((instance_id, side)) = self.next_normal() else {
+            return Ok(NormalStart::Waiting);
         };
+        if readiness == NormalReadiness::Waiting {
+            return Ok(NormalStart::Waiting);
+        }
         let panel = self.consume_panel(0, random)?;
-        Ok(Some((instance, panel)))
+        self.normal.pop_front();
+        if readiness == NormalReadiness::Incapacitated {
+            Ok(NormalStart::Discarded { instance_id })
+        } else {
+            Ok(NormalStart::Started {
+                instance_id,
+                side,
+                panel,
+            })
+        }
     }
     pub fn remove_incapacitated(
         &mut self,

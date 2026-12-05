@@ -2,7 +2,7 @@ use game_logic::{
     pseudorandom::Random,
     quest::{
         Combo, PANEL_COUNT, Panel,
-        queue::{Candidate, Queues, Side, advance_wait},
+        queue::{Candidate, NormalReadiness, NormalStart, Queues, Side, advance_wait},
     },
 };
 
@@ -105,6 +105,27 @@ pub fn queue_contract() {
     assert!(queues.normal().is_empty());
     assert!(queues.skills().is_empty());
     assert_eq!(queues.panels(), &[Panel::DamageDouble; PANEL_COUNT]);
+    queues
+        .enqueue_ready(&candidates, true, &mut random)
+        .unwrap();
+    assert_eq!(
+        queues
+            .start_normal(NormalReadiness::Waiting, &mut random)
+            .unwrap(),
+        NormalStart::Waiting
+    );
+    assert_eq!(queues.next_normal(), Some((3, Side::Ally)));
+    assert_eq!(random.state(), 42);
+    assert_eq!(
+        queues
+            .start_normal(NormalReadiness::Incapacitated, &mut random)
+            .unwrap(),
+        NormalStart::Discarded { instance_id: 3 }
+    );
+    assert_eq!(queues.next_normal(), None);
+    let mut expected = Random::from_state(42);
+    assert_eq!(queues.panels()[4], Panel::draw(&mut expected));
+    assert_eq!(random.state(), expected.state());
     assert_eq!(
         advance_wait(2.0, 0.25, 4).unwrap().to_bits(),
         1.0_f32.to_bits()
