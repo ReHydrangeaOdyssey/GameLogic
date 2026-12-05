@@ -1,5 +1,5 @@
-use super::{PANEL_COUNT, Panel};
-use crate::{Error, pseudorandom::Random};
+use super::{PANEL_COUNT, Panel, gauge};
+use crate::{Error, model::CharacterBattle, pseudorandom::Random};
 use std::collections::VecDeque;
 
 pub const NORMAL_CAPACITY: usize = 5;
@@ -45,10 +45,16 @@ pub enum NormalStart {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkillReservation {
+    pub instance_id: u32,
+    pub skill: gauge::Skill,
+}
+
 #[derive(Clone, Debug)]
 pub struct Queues {
     normal: VecDeque<(u32, Side)>,
-    skill: VecDeque<u32>,
+    skill: VecDeque<SkillReservation>,
     active_skill: Option<u32>,
     panels: [Panel; PANEL_COUNT],
     enemy_registration_remaining: f32,
@@ -69,7 +75,7 @@ impl Queues {
     pub fn normal(&self) -> &VecDeque<(u32, Side)> {
         &self.normal
     }
-    pub fn skills(&self) -> &VecDeque<u32> {
+    pub fn skills(&self) -> &VecDeque<SkillReservation> {
         &self.skill
     }
     pub fn panels(&self) -> &[Panel; PANEL_COUNT] {
@@ -180,39 +186,69 @@ impl Queues {
     pub fn request_skill(
         &mut self,
         instance: u32,
-        ally: bool,
+        actor: &CharacterBattle,
         actable: bool,
-        silenced: bool,
         gauge: u16,
-    ) -> Result<(), Error> {
+        eligible: impl FnMut(u32) -> Result<bool, Error>,
+    ) -> Result<Option<SkillReservation>, Error> {
         if !self.accepting_actions
             || instance == 0
-            || !ally
-            || !actable
-            || silenced
-            || !(SKILL_ONE_GAUGE..=SKILL_TWO_GAUGE).contains(&gauge)
-            || self.skill.contains(&instance)
+            || !can_use_skill(actor, actable)
+            || self
+                .skill
+                .iter()
+                .any(|request| request.instance_id == instance)
             || self.active_skill == Some(instance)
         {
             return Err(Error::InvalidValue("skill reservation"));
         }
-        self.skill.push_back(instance);
-        Ok(())
+        let Some(skill) = gauge::select(actor, gauge, eligible)? else {
+            return Ok(None);
+        };
+        let reservation = SkillReservation {
+            instance_id: instance,
+            skill,
+        };
+        self.skill.push_back(reservation);
+        Ok(Some(reservation))
     }
-    // The caller revalidates silence/actable before committing the returned reservation.
-    pub fn next_skill(&self) -> Option<u32> {
+    pub fn next_skill(&self) -> Option<SkillReservation> {
         self.skill.front().copied()
     }
-    pub fn start_skill(&mut self, allowed: bool) -> Result<Option<u32>, Error> {
+    /// Recheck the frozen Skill without choosing between the slots again.
+    pub fn start_skill(
+        &mut self,
+        instance: u32,
+        actor: &mut CharacterBattle,
+        actable: bool,
+        gauge: &mut u16,
+        eligible: impl FnOnce(u32) -> Result<bool, Error>,
+    ) -> Result<Option<SkillReservation>, Error> {
         if self.active_skill.is_some() {
             return Err(Error::InvalidValue("active skill"));
         }
-        let next = self.skill.pop_front();
-        if !allowed {
+        let Some(next) = self.next_skill() else {
+            return Ok(None);
+        };
+        if next.instance_id != instance {
+            return Err(Error::InvalidValue(
+                "Quest Skill actor must match the queue head",
+            ));
+        }
+        let id = match next.skill {
+            gauge::Skill::Normal(id) | gauge::Skill::Uf(id) => id,
+        };
+        if !can_use_skill(actor, actable)
+            || !gauge::matches_reservation(actor, *gauge, next.skill)?
+            || !eligible(id)?
+        {
+            self.skill.pop_front();
             return Ok(None);
         }
-        self.active_skill = next;
-        Ok(next)
+        gauge::commit_reserved_skill(actor, gauge, next.skill)?;
+        self.active_skill = Some(instance);
+        self.skill.pop_front();
+        Ok(Some(next))
     }
     pub fn finish_skill(&mut self) {
         self.active_skill = None;
@@ -263,7 +299,7 @@ impl Queues {
             self.consume_panel(index, random)?;
             self.normal.remove(index);
         }
-        self.skill.retain(|id| *id != instance);
+        self.skill.retain(|request| request.instance_id != instance);
         Ok(())
     }
     fn consume_panel(&mut self, index: usize, random: &mut Random) -> Result<Panel, Error> {
@@ -299,6 +335,12 @@ impl Queues {
         self.enemy_registration_remaining = 1.5;
         self.accepting_actions = true;
     }
+}
+
+fn can_use_skill(actor: &CharacterBattle, actable: bool) -> bool {
+    actable
+        && actor.hp.current_hp > 0.0
+        && !crate::status_abnormality::contains(actor, crate::model::StatusAbnormalityID::Silence)
 }
 
 pub fn advance_wait(remaining: f32, elapsed_seconds: f32, speed: u8) -> Result<f32, Error> {

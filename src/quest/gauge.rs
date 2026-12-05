@@ -55,7 +55,7 @@ fn validate_slots(actor: &CharacterBattle, gauge: u16) -> Result<(u32, u32), Err
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EnemySkill {
+pub enum Skill {
     Normal(u32),
     Uf(u32),
 }
@@ -66,55 +66,87 @@ pub fn begin_enemy_action(
     panel: Panel,
     gauge: &mut u16,
     combo: &mut Combo,
-    mut eligible: impl FnMut(u32) -> Result<bool, Error>,
-) -> Result<Option<EnemySkill>, Error> {
-    let (normal, uf) = validate_slots(actor, *gauge)?;
+    eligible: impl FnMut(u32) -> Result<bool, Error>,
+) -> Result<Option<Skill>, Error> {
+    validate_slots(actor, *gauge)?;
     if panel != Panel::SkillGaugeUp {
         combo.enemy_action_started();
         return Ok(None);
     }
     let after_panel = add(*gauge, PANEL_GAUGE, limit(actor));
-    let uf_threshold = if normal != 0 {
-        SKILL_TWO_GAUGE
-    } else {
-        SKILL_ONE_GAUGE
-    };
-    let skill = if uf != 0 && after_panel >= uf_threshold && eligible(uf)? {
-        Some(EnemySkill::Uf(uf))
-    } else if normal != 0 && after_panel >= SKILL_ONE_GAUGE && eligible(normal)? {
-        Some(EnemySkill::Normal(normal))
-    } else {
-        None
-    };
+    let skill = select(actor, after_panel, eligible)?;
     *gauge = after_panel;
     combo.enemy_action_started();
     Ok(skill)
 }
 
-/// Apply costs only after the selected Skill has started successfully.
-pub fn commit_enemy_skill(
+pub(super) fn select(
+    actor: &CharacterBattle,
+    gauge: u16,
+    mut eligible: impl FnMut(u32) -> Result<bool, Error>,
+) -> Result<Option<Skill>, Error> {
+    let (normal, uf) = validate_slots(actor, gauge)?;
+    let uf_threshold = if normal != 0 {
+        SKILL_TWO_GAUGE
+    } else {
+        SKILL_ONE_GAUGE
+    };
+    if uf != 0 && gauge >= uf_threshold && eligible(uf)? {
+        Ok(Some(Skill::Uf(uf)))
+    } else if normal != 0 && gauge >= SKILL_ONE_GAUGE && eligible(normal)? {
+        Ok(Some(Skill::Normal(normal)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn matches_reservation(
+    actor: &CharacterBattle,
+    gauge: u16,
+    skill: Skill,
+) -> Result<bool, Error> {
+    let (normal, uf) = validate_slots(actor, gauge)?;
+    Ok(gauge >= SKILL_ONE_GAUGE
+        && match skill {
+            Skill::Normal(id) => id != 0 && id == normal,
+            Skill::Uf(id) => id != 0 && id == uf,
+        })
+}
+
+pub(super) fn commit_reserved_skill(
     actor: &mut CharacterBattle,
     gauge: &mut u16,
-    skill: EnemySkill,
+    skill: Skill,
 ) -> Result<(), Error> {
-    let (normal, uf) = validate_slots(actor, *gauge)?;
-    let (state, is_uf) = match skill {
-        EnemySkill::Normal(id) if id != 0 && id == normal && *gauge >= SKILL_ONE_GAUGE => {
-            (&mut actor.skill_state, false)
-        }
-        EnemySkill::Uf(id) if id != 0 && id == uf && *gauge >= limit(actor) => (
+    if !matches_reservation(actor, *gauge, skill)? {
+        return Err(Error::InvalidValue("Quest reserved Skill activation"));
+    }
+    let (state, uf) = match skill {
+        Skill::Normal(_) => (&mut actor.skill_state, false),
+        Skill::Uf(_) => (
             actor
                 .uf_skill_state
                 .as_mut()
                 .ok_or(Error::InvalidValue("Quest UF slot"))?,
             true,
         ),
-        _ => return Err(Error::InvalidValue("Quest Skill activation")),
     };
     state.activation_count = state
         .activation_count
         .checked_add(1)
         .ok_or(Error::ArithmeticOverflow)?;
-    *gauge = consume(*gauge, is_uf);
+    *gauge = consume(*gauge, uf);
     Ok(())
+}
+
+/// Apply costs only after the selected Skill has started successfully.
+pub fn commit_enemy_skill(
+    actor: &mut CharacterBattle,
+    gauge: &mut u16,
+    skill: Skill,
+) -> Result<(), Error> {
+    if matches!(skill, Skill::Uf(_)) && *gauge < limit(actor) {
+        return Err(Error::InvalidValue("Quest enemy UF gauge"));
+    }
+    commit_reserved_skill(actor, gauge, skill)
 }

@@ -97,12 +97,33 @@ pub fn queue_contract() {
             .is_err()
     );
     assert_eq!(*queues.normal(), before);
-    queues.request_skill(1, true, true, false, 100).unwrap();
+    let mut user = game_logic::model::CharacterBattle {
+        hp: game_logic::model::HitPoints {
+            max_hp: 100.,
+            current_hp: 100.,
+        },
+        skill_state: game_logic::model::SkillBattleState {
+            skill_id: 7,
+            activation_count: 0,
+        },
+        ..Default::default()
+    };
+    let mut gauge = 100;
+    let reservation = queues
+        .request_skill(1, &user, true, gauge, |_| Ok(true))
+        .unwrap();
     let mut random = Random::from_state(42);
     assert!(queues.pop_normal(&mut random).is_err());
     assert_eq!(random.state(), 42);
-    assert_eq!(queues.start_skill(true).unwrap(), Some(1));
-    queues.request_skill(3, true, true, false, 100).unwrap();
+    assert_eq!(
+        queues
+            .start_skill(1, &mut user, true, &mut gauge, |_| Ok(true))
+            .unwrap(),
+        reservation
+    );
+    queues
+        .request_skill(3, &user, true, 100, |_| Ok(true))
+        .unwrap();
     let timer = queues.enemy_registration_remaining();
     assert_eq!(queues.cancel_unstarted(), before);
     assert!(queues.skills().is_empty());

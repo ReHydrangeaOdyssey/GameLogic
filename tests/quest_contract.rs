@@ -355,7 +355,11 @@ fn quest_wave_end_waits_for_poor_boxes_and_prioritizes_enemy_defeat() {
             .unwrap(),
         None
     );
-    assert!(queues.request_skill(1, true, true, false, 100).is_err());
+    assert!(
+        queues
+            .request_skill(1, &Default::default(), true, 100, |_| Ok(true))
+            .is_err()
+    );
     assert_eq!(random.state(), 42);
     assert_eq!(
         state.advance(&boundary, &mut queues).0,
@@ -942,10 +946,10 @@ fn quest_enemy_skill_prefers_eligible_uf_and_charges_only_on_activation() {
         quest::{Combo, Panel, gauge::*},
     };
     for (ids, before, allowed, selected, after) in [
-        ((1, 2), 150, [true, true], Some(EnemySkill::Uf(2)), 0),
-        ((1, 2), 150, [true, false], Some(EnemySkill::Normal(1)), 100),
+        ((1, 2), 150, [true, true], Some(Skill::Uf(2)), 0),
+        ((1, 2), 150, [true, false], Some(Skill::Normal(1)), 100),
         ((1, 2), 100, [false, true], None, 150),
-        ((0, 2), 50, [false, true], Some(EnemySkill::Uf(2)), 0),
+        ((0, 2), 50, [false, true], Some(Skill::Uf(2)), 0),
         ((0, 0), 0, [false, false], None, 0),
     ] {
         let slot = |skill_id| SkillBattleState {
@@ -972,11 +976,57 @@ fn quest_enemy_skill_prefers_eligible_uf_and_charges_only_on_activation() {
             assert_eq!(actor.skill_state.activation_count, 0);
             commit_enemy_skill(&mut actor, &mut gauge, skill).unwrap();
             let activated = match skill {
-                EnemySkill::Normal(_) => &actor.skill_state,
-                EnemySkill::Uf(_) => actor.uf_skill_state.as_ref().unwrap(),
+                Skill::Normal(_) => &actor.skill_state,
+                Skill::Uf(_) => actor.uf_skill_state.as_ref().unwrap(),
             };
             assert_eq!(activated.activation_count, 1);
         }
         assert_eq!(gauge, after);
     }
+}
+
+#[test]
+fn quest_ally_skill_keeps_frozen_slot_through_gauge_changes() {
+    use game_logic::{
+        model::*,
+        quest::{PANEL_COUNT, Panel, gauge::Skill, queue::Queues},
+    };
+    let mut actor = CharacterBattle {
+        hp: HitPoints {
+            max_hp: 100.,
+            current_hp: 100.,
+        },
+        skill_state: SkillBattleState {
+            skill_id: 1,
+            activation_count: 0,
+        },
+        uf_skill_state: Some(SkillBattleState {
+            skill_id: 2,
+            activation_count: 0,
+        }),
+        ..Default::default()
+    };
+    let mut queues = Queues::new([Panel::None; PANEL_COUNT]);
+    for (at_request, at_start, slot, remaining) in [
+        (180, 200, Skill::Normal(1), 100),
+        (200, 150, Skill::Uf(2), 0),
+        (200, 90, Skill::Uf(2), 90),
+    ] {
+        let reserved = queues
+            .request_skill(10, &actor, true, at_request, |_| Ok(true))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reserved.skill, slot);
+        let mut gauge = at_start;
+        let activated = queues
+            .start_skill(10, &mut actor, true, &mut gauge, |id| {
+                Ok(id == if slot == Skill::Normal(1) { 1 } else { 2 })
+            })
+            .unwrap();
+        assert_eq!(activated, (at_start >= 100).then_some(reserved));
+        assert_eq!(gauge, remaining);
+        queues.finish_skill();
+    }
+    assert_eq!(actor.skill_state.activation_count, 1);
+    assert_eq!(actor.uf_skill_state.unwrap().activation_count, 1);
 }
