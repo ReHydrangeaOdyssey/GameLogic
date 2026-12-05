@@ -674,3 +674,69 @@ fn quest_poor_box_rewards_and_rich_box_retirement_keep_distinct_ledgers() {
     assert_eq!(random.state(), settled);
     assert_eq!(ledger.evaluated(), &[(1, 2)].into());
 }
+
+#[test]
+fn quest_normal_hit_uses_new_combo_for_damage_and_prior_combo_for_gauge() {
+    use game_logic::{
+        damage,
+        pseudorandom::Random,
+        quest::{Combo, Panel, normal_attack::resolve_hit, queue::Side},
+    };
+    let mut combo = Combo::default();
+    for _ in 0..3 {
+        combo.normal_ally_hit();
+    }
+    let mut random = Random::from_state(42);
+    let input = damage::Normal {
+        attack: 1000.,
+        defense: 100.,
+        hp_bonus: 0.,
+        multipliers: [1.; 6],
+        tray: 1.,
+        reduction: 0.,
+    };
+    assert_eq!(
+        resolve_hit(
+            Side::Ally,
+            false,
+            Panel::DamageDouble,
+            input,
+            &mut combo,
+            &mut random
+        )
+        .unwrap(),
+        None
+    );
+    assert_eq!(combo.value(), 3);
+    assert_eq!(random.state(), 42);
+    let mut expected = random.clone();
+    let mut expected_input = input;
+    expected_input.multipliers[0] = 1.3;
+    expected_input.tray = 2.;
+    let expected_damage = damage::normal(expected_input, &mut expected).unwrap();
+    let hit = resolve_hit(
+        Side::Ally,
+        true,
+        Panel::DamageDouble,
+        input,
+        &mut combo,
+        &mut random,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(combo.value(), 4);
+    assert_eq!(hit.damage.to_bits(), expected_damage.to_bits());
+    assert_eq!(hit.attacker_gauge_gain, 10);
+    assert_eq!(random.state(), expected.state());
+    let next = resolve_hit(
+        Side::Ally,
+        true,
+        Panel::DamageDouble,
+        input,
+        &mut combo,
+        &mut random,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(next.attacker_gauge_gain, 12);
+}
