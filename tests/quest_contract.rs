@@ -934,3 +934,49 @@ fn quest_normal_hit_commits_gauge_hp_and_first_defeat_together() {
     assert_eq!((attacker_gauge, target_gauge, combo.value()), (100, 0, 1));
     assert_eq!(drops.results()[0].count, 2);
 }
+
+#[test]
+fn quest_enemy_skill_prefers_eligible_uf_and_charges_only_on_activation() {
+    use game_logic::{
+        model::{CharacterBattle, SkillBattleState},
+        quest::{Combo, Panel, gauge::*},
+    };
+    for (ids, before, allowed, selected, after) in [
+        ((1, 2), 150, [true, true], Some(EnemySkill::Uf(2)), 0),
+        ((1, 2), 150, [true, false], Some(EnemySkill::Normal(1)), 100),
+        ((1, 2), 100, [false, true], None, 150),
+        ((0, 2), 50, [false, true], Some(EnemySkill::Uf(2)), 0),
+        ((0, 0), 0, [false, false], None, 0),
+    ] {
+        let slot = |skill_id| SkillBattleState {
+            skill_id,
+            activation_count: 0,
+        };
+        let mut actor = CharacterBattle {
+            skill_state: slot(ids.0),
+            uf_skill_state: (ids.1 != 0).then(|| slot(ids.1)),
+            ..Default::default()
+        };
+        let mut combo = Combo::default();
+        combo.normal_ally_hit();
+        let mut gauge = before;
+        let candidate =
+            begin_enemy_action(&actor, Panel::SkillGaugeUp, &mut gauge, &mut combo, |id| {
+                Ok(allowed[(id - 1) as usize])
+            })
+            .unwrap();
+        assert_eq!(candidate, selected);
+        assert_eq!(combo.value(), 0);
+        assert_eq!(gauge, add(before, 50, limit(&actor)));
+        if let Some(skill) = candidate {
+            assert_eq!(actor.skill_state.activation_count, 0);
+            commit_enemy_skill(&mut actor, &mut gauge, skill).unwrap();
+            let activated = match skill {
+                EnemySkill::Normal(_) => &actor.skill_state,
+                EnemySkill::Uf(_) => actor.uf_skill_state.as_ref().unwrap(),
+            };
+            assert_eq!(activated.activation_count, 1);
+        }
+        assert_eq!(gauge, after);
+    }
+}

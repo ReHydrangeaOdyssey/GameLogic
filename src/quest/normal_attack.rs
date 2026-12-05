@@ -2,7 +2,7 @@ use super::{
     Combo, Panel,
     drops::{Drops, RewardTarget},
     gauge,
-    queue::{SKILL_ONE_GAUGE, Side},
+    queue::Side,
 };
 use crate::{
     Error, ability,
@@ -157,18 +157,6 @@ pub struct HitSequence<'a> {
     pub drops: &'a mut Drops,
 }
 
-fn gauge_limit(character: &CharacterBattle) -> u16 {
-    // Gauge capacity = 100 × the number of non-empty Skill slots.
-    let skill1 = u16::from(character.skill_state.skill_id != 0);
-    let skill2 = u16::from(
-        character
-            .uf_skill_state
-            .as_ref()
-            .is_some_and(|state| state.skill_id != 0),
-    );
-    SKILL_ONE_GAUGE * (skill1 + skill2)
-}
-
 /// The caller provides one resolved damage input for each landed target occurrence.
 pub fn execute_hit(
     attacker: Attacker<'_>,
@@ -214,12 +202,12 @@ pub fn execute_hit(
     *attacker.gauge = gauge::add(
         *attacker.gauge,
         hit.attacker_gauge_gain,
-        gauge_limit(attacker.character),
+        gauge::limit(attacker.character),
     );
     *defender.gauge = gauge::add(
         *defender.gauge,
         applied.defender_gauge_gain,
-        gauge_limit(&target),
+        gauge::limit(&target),
     );
     *defender.character = target;
     *sequence.combo = next_combo;
