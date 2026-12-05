@@ -1,5 +1,6 @@
 use super::placement::{BOARD_SIZE, EnemyObjectType, PlannedEnemy};
-use crate::{Error, pseudorandom::Random};
+use super::status::{self, PoisonHit, TurnUpdate};
+use crate::{Error, model::CharacterBattle, pseudorandom::Random};
 use std::collections::BTreeSet;
 
 const DROP_CAPACITY: usize = 4;
@@ -17,6 +18,13 @@ pub struct StartingEnemy<'a> {
     pub plan: &'a PlannedEnemy,
     pub object_type: EnemyObjectType,
     pub hp: f32,
+}
+
+pub struct RewardTarget<'a> {
+    pub wave: u32,
+    pub final_wave: u32,
+    pub plan: &'a PlannedEnemy,
+    pub object_type: EnemyObjectType,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -114,6 +122,35 @@ impl Drops {
         *self = staged;
         *random = next_random;
         Ok(())
+    }
+
+    /// Poison KO enters reward evaluation without generating a normal HIT or a KO Ability.
+    pub fn resolve_enemy_poison(
+        &mut self,
+        enemy: &mut CharacterBattle,
+        update: &mut TurnUpdate,
+        retired: bool,
+        target: &RewardTarget<'_>,
+        random: &mut Random,
+    ) -> Result<Option<PoisonHit>, Error> {
+        let before_hp = enemy.hp.current_hp;
+        let mut staged_update = update.clone();
+        let hit = status::resolve_poison(enemy, &mut staged_update, retired)?;
+        if hit.is_some_and(|hit| hit.knocked_out) {
+            let reward = self.first_zero_hp(
+                target.wave,
+                target.final_wave,
+                target.plan,
+                target.object_type,
+                random,
+            );
+            if let Err(error) = reward {
+                enemy.hp.current_hp = before_hp;
+                return Err(error);
+            }
+        }
+        *update = staged_update;
+        Ok(hit)
     }
 
     pub fn first_zero_hp(

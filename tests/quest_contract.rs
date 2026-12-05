@@ -327,3 +327,82 @@ fn quest_wave_end_waits_for_poor_boxes_and_prioritizes_enemy_defeat() {
     assert_eq!(state.evaluate(&boundary), Decision::ResumeBattle);
     assert_eq!(state.evaluate(&boundary), Decision::Defeat);
 }
+
+#[test]
+fn quest_poison_ko_records_rewards_once() {
+    use game_logic::{
+        model::{CharacterBattle, HitPoints, StatusAbnormalityID},
+        pseudorandom::Random,
+        quest::{
+            drops::{Drops, RewardTarget},
+            placement::{Drop, Enemy, EnemyObjectType, PlannedEnemy},
+            status::{self, TurnUpdate},
+        },
+    };
+    let plan = PlannedEnemy {
+        instance_id: 2,
+        slot: 1,
+        occupied_slots: vec![1],
+        source_candidate_index: None,
+        enemy: Enemy {
+            id: 1,
+            drop: [(
+                2,
+                Drop {
+                    probability: 1.,
+                    count: 3,
+                },
+            )]
+            .into(),
+        },
+    };
+    let mut character = CharacterBattle {
+        hp: HitPoints {
+            max_hp: 100.,
+            current_hp: 1.,
+        },
+        ..Default::default()
+    };
+    status::apply(&mut character, StatusAbnormalityID::Poison);
+    let mut ledger = Drops::new(false);
+    let mut random = Random::from_state(42);
+    let target = RewardTarget {
+        wave: 1,
+        final_wave: 1,
+        plan: &plan,
+        object_type: EnemyObjectType::Normal,
+    };
+    let tick = TurnUpdate {
+        actor: 0,
+        released: false,
+        woke: false,
+        poison_damage: 10.,
+    };
+    let hit = ledger
+        .resolve_enemy_poison(
+            &mut character,
+            &mut tick.clone(),
+            false,
+            &target,
+            &mut random,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(hit.knocked_out);
+    assert_eq!(ledger.results()[0].count, 3);
+    let settled = random.state();
+    character.hp.current_hp = 1.;
+    let hit = ledger
+        .resolve_enemy_poison(
+            &mut character,
+            &mut tick.clone(),
+            false,
+            &target,
+            &mut random,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(hit.knocked_out);
+    assert_eq!(ledger.results().len(), 1);
+    assert_eq!(random.state(), settled);
+}
