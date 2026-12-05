@@ -39,6 +39,7 @@ pub struct PlannedEnemy {
     pub enemy: Enemy,
     pub slot: u8,
     pub occupied_slots: Vec<u8>,
+    pub source_candidate_index: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -106,31 +107,29 @@ fn auto_place(
     max: u8,
     candidates: &[Enemy],
     random: &mut Random,
-) -> Result<Vec<FixedEnemy>, Error> {
+) -> Result<Vec<(FixedEnemy, Option<u32>)>, Error> {
     // N = min + uniform_integer(0, max - min); consume count, then N candidates, then N slots.
     let count = u32::from(min) + random.next_bounded(u32::from(max - min) + 1);
     let bound = u32::try_from(candidates.len()).map_err(|_| Error::ArithmeticOverflow)?;
-    let mut enemies = Vec::new();
-    for _ in 0..count {
-        let index = random.next_bounded(bound) as usize;
-        enemies.push(
-            candidates
-                .get(index)
-                .ok_or(Error::InvalidFormation)?
-                .clone(),
-        );
-    }
+    let selected: Vec<_> = (0..count).map(|_| random.next_bounded(bound)).collect();
     let mut available: Vec<_> = (1..=BOARD_SIZE).collect();
     let mut result = Vec::new();
-    for enemy in enemies {
+    for candidate_index in selected {
+        let enemy = candidates
+            .get(candidate_index as usize)
+            .ok_or(Error::InvalidFormation)?
+            .clone();
         let index = random.next_bounded(available.len() as u32) as usize;
         let slot = *available.get(index).ok_or(Error::InvalidFormation)?;
         available.remove(index);
-        result.push(FixedEnemy {
-            enemy,
-            slot,
-            multi: Vec::new(),
-        });
+        result.push((
+            FixedEnemy {
+                enemy,
+                slot,
+                multi: Vec::new(),
+            },
+            Some(candidate_index),
+        ));
     }
     Ok(result)
 }
@@ -146,11 +145,11 @@ pub fn prepare(waves: &[Placement], seed: u64, first_enemy_instance: u32) -> Res
     let mut instance_id = first_enemy_instance;
     let mut plans = Vec::new();
     for wave in waves {
-        let mut enemies = match wave {
+        let enemies = match wave {
             Placement::Fixed(enemies) => {
                 let mut sorted = enemies.clone();
                 sorted.sort_by_key(|enemy| enemy.slot);
-                sorted
+                sorted.into_iter().map(|enemy| (enemy, None)).collect()
             }
             Placement::Auto {
                 min_count,
@@ -159,14 +158,16 @@ pub fn prepare(waves: &[Placement], seed: u64, first_enemy_instance: u32) -> Res
             } => auto_place(*min_count, *max_count, candidates, &mut random)?,
         };
         let mut plan = Vec::new();
-        for enemy in enemies.drain(..) {
+        for (enemy, source_candidate_index) in enemies {
             let mut occupied_slots = vec![enemy.slot];
             occupied_slots.extend(enemy.multi);
+            occupied_slots.sort_unstable();
             plan.push(PlannedEnemy {
                 instance_id,
                 enemy: enemy.enemy,
                 slot: enemy.slot,
                 occupied_slots,
+                source_candidate_index,
             });
             instance_id = instance_id
                 .checked_add(1)
