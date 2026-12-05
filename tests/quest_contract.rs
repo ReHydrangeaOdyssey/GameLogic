@@ -778,3 +778,67 @@ fn quest_normal_damage_uses_survival_adjusted_damage_for_hp_and_gauge() {
         assert_eq!(result.knocked_out, expected_hp == 0.);
     }
 }
+
+#[test]
+fn quest_survival_ability_consumes_one_roll_and_activation_even_when_hp_loss_is_zero() {
+    use game_logic::{
+        master_data::MasterData,
+        model::*,
+        pseudorandom::Random,
+        quest::{
+            normal_attack::{Hit, apply_character_hit},
+            queue::Side,
+        },
+    };
+    let ability = AbilityMasterData {
+        id: 1,
+        activation_rate: 1.,
+        max_activation_count: 1,
+        activation_condition: AbilityActivationConditionData {
+            condition_id: AbilityConditionID::LethalDamage,
+            ..Default::default()
+        },
+        effect_id: AbilityEffectID::SurviveAtOneHp,
+        target: AbilityTarget::SelfTarget,
+        effect_data: Some(AbilityMasterDataEffectData::NoParameter(
+            AbilityNoParameterData {},
+        )),
+        ..Default::default()
+    };
+    let master = MasterData::new(ProcessedMasterData {
+        abilities: vec![ability],
+        ..Default::default()
+    })
+    .unwrap();
+    let mut actor = CharacterBattle {
+        hp: HitPoints {
+            max_hp: 1.,
+            current_hp: 0.5,
+        },
+        ability_states: vec![AbilityBattleState {
+            ability_id: 1,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let hit = Hit {
+        damage: 6.,
+        attacker_gauge_gain: 10,
+    };
+    let mut random = Random::from_state(42);
+    let mut expected = random.clone();
+    assert!(expected.probability(1.));
+    let landed = apply_character_hit(&mut actor, Side::Ally, hit, &master, &mut random).unwrap();
+    assert!(landed.survived_at_one_hp);
+    assert_eq!(landed.hp_loss, 0.);
+    assert_eq!(landed.defender_gauge_gain, 0);
+    assert_eq!(actor.ability_states[0].activation_count, 1);
+    assert_eq!(random.state(), expected.state());
+    actor.ability_states[0].activated_this_turn = false;
+    assert!(
+        apply_character_hit(&mut actor, Side::Ally, hit, &master, &mut random)
+            .unwrap()
+            .knocked_out
+    );
+    assert_eq!(random.state(), expected.state());
+}

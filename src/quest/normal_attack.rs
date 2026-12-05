@@ -1,8 +1,9 @@
 use super::{Combo, Panel, gauge, queue::Side};
 use crate::{
-    Error,
+    Error, ability,
     damage::{self, Normal},
-    model::HitPoints,
+    master_data::MasterData,
+    model::{AbilityConditionID, AbilityEffectID, CharacterBattle, HitPoints},
     pseudorandom::Random,
 };
 
@@ -68,12 +69,7 @@ pub fn apply_hit(
     survival_activated: bool,
 ) -> Result<AppliedHit, Error> {
     let before = target_hp.current_hp;
-    super::nonnegative(before, "Quest HP")?;
-    super::nonnegative(target_hp.max_hp, "Quest max HP")?;
-    super::nonnegative(hit.damage, "Quest normal damage")?;
-    if before > target_hp.max_hp {
-        return Err(Error::InvalidValue("Quest HP"));
-    }
+    validate_hit(target_hp, hit.damage)?;
     let survived = survival_activated && before > 0.0 && hit.damage >= before;
     // On survival H' = min(H, 1), otherwise H' = H - min(H, D).
     let (remaining, effective) = if survived {
@@ -96,4 +92,42 @@ pub fn apply_hit(
         survived_at_one_hp: survived,
         knocked_out: before > 0.0 && remaining == 0.0,
     })
+}
+
+fn validate_hit(target_hp: &HitPoints, damage: f32) -> Result<(), Error> {
+    super::nonnegative(target_hp.current_hp, "Quest HP")?;
+    super::nonnegative(target_hp.max_hp, "Quest max HP")?;
+    super::nonnegative(damage, "Quest normal damage")?;
+    if target_hp.current_hp > target_hp.max_hp {
+        return Err(Error::InvalidValue("Quest HP"));
+    }
+    Ok(())
+}
+
+/// Applies the defender's lethal-damage Ability in equipment order.
+pub fn apply_character_hit(
+    target: &mut CharacterBattle,
+    target_side: Side,
+    hit: Hit,
+    master: &MasterData,
+    random: &mut Random,
+) -> Result<AppliedHit, Error> {
+    validate_hit(&target.hp, hit.damage)?;
+    if target.hp.current_hp > 0.0 && hit.damage >= target.hp.current_hp {
+        for state in &mut target.ability_states {
+            let record = master.ability(state.ability_id)?;
+            if record.effect_id == AbilityEffectID::SurviveAtOneHp
+                && record.activation_condition.condition_id == AbilityConditionID::LethalDamage
+                && state.activation_count == 0
+                && ability::can_activate(state, record)
+            {
+                let activated = random.probability(record.activation_rate);
+                if activated {
+                    ability::mark_activated(state);
+                }
+                return apply_hit(&mut target.hp, target_side, hit, activated);
+            }
+        }
+    }
+    apply_hit(&mut target.hp, target_side, hit, false)
 }
