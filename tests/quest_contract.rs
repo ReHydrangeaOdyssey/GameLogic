@@ -406,3 +406,70 @@ fn quest_poison_ko_records_rewards_once() {
     assert_eq!(ledger.results().len(), 1);
     assert_eq!(random.state(), settled);
 }
+
+#[test]
+fn quest_normal_turn_rewaits_before_natural_release_and_skips_interrupts() {
+    use game_logic::{
+        model::*,
+        pseudorandom::Random,
+        quest::{
+            order::{self, Timing},
+            turn::{self, ActionEnd},
+        },
+    };
+    let mut random = Random::from_state(42);
+    let mut actors = [CharacterBattle {
+        hp: HitPoints {
+            max_hp: 100.,
+            current_hp: 100.,
+        },
+        status_abnormalities: vec![StatusAbnormalityState {
+            status_id: StatusAbnormalityID::Blindness,
+            elapsed_turns: 6,
+            poison_cycle_turns: 0,
+        }],
+        ..Default::default()
+    }];
+    let mut timing = [Timing::new(3, 3).unwrap()];
+    let mut turns = [0];
+    assert!(
+        turn::begin_update(
+            ActionEnd::Interrupt,
+            false,
+            &mut actors,
+            &mut timing,
+            &mut turns,
+            &mut random
+        )
+        .unwrap()
+        .is_none()
+    );
+    let end = ActionEnd::Normal {
+        actor: 0,
+        base_attack: 100.,
+    };
+    assert!(
+        turn::begin_update(end, true, &mut actors, &mut timing, &mut turns, &mut random)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(random.state(), 42);
+    assert_eq!(turns, [0]);
+    let mut expected = random.clone();
+    let wait = order::rewait(3, 1, 100., &mut expected).unwrap();
+    let releases = expected.next_bounded(100) < 40;
+    let updates = turn::begin_update(
+        end,
+        false,
+        &mut actors,
+        &mut timing,
+        &mut turns,
+        &mut random,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(timing[0].remaining.to_bits(), wait.to_bits());
+    assert_eq!(updates[0].released, releases);
+    assert_eq!(random.state(), expected.state());
+    assert_eq!(turns, [1]);
+}

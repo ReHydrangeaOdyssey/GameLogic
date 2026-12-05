@@ -6,6 +6,7 @@ pub mod order;
 pub mod placement;
 pub mod queue;
 pub mod status;
+pub mod turn;
 pub mod wave_end;
 pub mod wave_entry;
 
