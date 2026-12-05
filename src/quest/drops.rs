@@ -1,4 +1,4 @@
-use super::placement::PlannedEnemy;
+use super::placement::{BOARD_SIZE, PlannedEnemy};
 use crate::{Error, pseudorandom::Random};
 use std::collections::BTreeSet;
 
@@ -27,6 +27,43 @@ impl Drops {
             reserved,
             ..Self::default()
         }
+    }
+    /// Rebuilds the runtime ledger after the caller verifies its saved placement and item sources.
+    pub fn from_checkpoint(
+        results: Vec<Award>,
+        evaluated: BTreeSet<(u32, u8)>,
+        reserved: bool,
+        claimed: bool,
+    ) -> Result<Self, Error> {
+        let capacity = if reserved && !claimed {
+            RESERVED_CAPACITY
+        } else {
+            DROP_CAPACITY
+        };
+        if results.len() > capacity
+            || claimed && (!reserved || results.is_empty())
+            || evaluated
+                .iter()
+                .any(|&(wave, slot)| wave == 0 || !(1..=BOARD_SIZE).contains(&slot))
+        {
+            return Err(Error::InvalidValue("saved Quest drop ledger"));
+        }
+        let mut recorded = BTreeSet::new();
+        for award in &results {
+            if !evaluated.contains(&(award.wave_index, award.enemy_position))
+                || award.item_id == 0
+                || !(1..=super::MAX_DROP_AMOUNT).contains(&award.count)
+                || !recorded.insert((award.wave_index, award.enemy_position, award.item_id))
+            {
+                return Err(Error::InvalidValue("saved Quest drop award"));
+            }
+        }
+        Ok(Self {
+            results,
+            evaluated,
+            reserved,
+            claimed,
+        })
     }
     pub fn results(&self) -> &[Award] {
         &self.results
