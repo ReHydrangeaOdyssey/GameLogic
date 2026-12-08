@@ -310,7 +310,7 @@ fn validate_combatants(master: &MasterData, combatants: &[Combatant]) -> Result<
             return Err(Error::InvalidValue("HP"));
         }
         if ch.skill_state.skill_id != 0 {
-            master.skill(ch.skill_state.skill_id)?;
+            master.fixed_damage_ability(master.skill(ch.skill_state.skill_id)?)?;
         }
         if ch.uf_skill_state.as_ref().map(|s| s.skill_id)
             != (base.skill2_id != 0).then_some(base.skill2_id)
@@ -319,7 +319,7 @@ fn validate_combatants(master: &MasterData, combatants: &[Combatant]) -> Result<
             return Err(Error::InvalidValue("battle Skill slots"));
         }
         if let Some(state) = &ch.uf_skill_state {
-            master.skill(state.skill_id)?;
+            master.fixed_damage_ability(master.skill(state.skill_id)?)?;
         }
         let abilities = ch
             .ability_states

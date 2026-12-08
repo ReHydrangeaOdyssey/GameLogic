@@ -53,3 +53,17 @@ fn status_probability_requires_a_valid_authored_level() {
         assert!(skill.validate().is_ok());
     }
 }
+
+#[test]
+fn damage_x2_is_a_single_probability_only_modifier_of_the_main_attack() {
+    let mut skill = attack(Some(1));
+    let mut modifier = skill.main_effect.clone();
+    modifier.code = "DAMAGE_X2".into();
+    modifier.level = Some(0);
+    skill.sub_effects.push(modifier.clone());
+    assert!(skill.validate().is_err());
+    skill.probability_level = Some(5);
+    assert!(skill.validate().is_ok());
+    skill.sub_effects.push(modifier);
+    assert!(skill.validate().is_err());
+}

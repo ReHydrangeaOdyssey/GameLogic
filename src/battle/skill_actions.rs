@@ -1,4 +1,4 @@
-use super::{Battle, Event};
+use super::{Battle, Event, damage};
 use crate::{ability, model::*, skill, status_abnormality};
 
 impl Battle<'_> {
@@ -8,8 +8,24 @@ impl Battle<'_> {
         skill: &SkillMasterData,
     ) -> Result<(), crate::Error> {
         if let Some(composite) = self.master.composite_skill(skill.id).cloned() {
-            for mut component in std::iter::once(composite.main_effect).chain(composite.sub_effects)
+            // DAMAGE_X2 probability = its authored level × 0.1, applied independently to each main HIT.
+            let double_probability = composite
+                .sub_effects
+                .iter()
+                .any(|component| component.code == "DAMAGE_X2")
+                .then(|| {
+                    composite
+                        .probability_level
+                        .expect("validated Skill probability level") as f32
+                        * 0.1
+                });
+            for (index, mut component) in std::iter::once(composite.main_effect)
+                .chain(composite.sub_effects)
+                .enumerate()
             {
+                if component.code == "DAMAGE_X2" {
+                    continue;
+                }
                 if let Some((minimum, maximum)) = component.random_hit_range {
                     // Uniform inclusive hit count = minimum + random(maximum - minimum + 1).
                     let count = if minimum == maximum {
@@ -21,10 +37,14 @@ impl Battle<'_> {
                         SkillRandomAttackData { hit_count: count },
                     ));
                 }
-                self.skill_component(actor, &component.effect)?;
+                self.skill_component(
+                    actor,
+                    &component.effect,
+                    if index == 0 { double_probability } else { None },
+                )?;
             }
         } else {
-            self.skill_component(actor, skill)?;
+            self.skill_component(actor, skill, None)?;
         }
         Ok(())
     }
@@ -33,6 +53,7 @@ impl Battle<'_> {
         &mut self,
         actor: usize,
         skill: &SkillMasterData,
+        double_probability: Option<f32>,
     ) -> Result<(), crate::Error> {
         let side = self.combatants[actor].side;
         let revival = matches!(&skill.effect_data, Some(SkillMasterDataEffectData::Heal(v)) if v.can_heal_incapacitated);
@@ -68,9 +89,7 @@ impl Battle<'_> {
         if targets.is_empty() {
             return Ok(());
         }
-        let fixed = if skill.effect_id == SkillEffectID::Attack
-            && skill.damage_value_type == SkillDamageValueType::Fixed
-        {
+        let fixed = if self.master.fixed_damage_ability(skill)? {
             self.activate_effect(actor, AbilityEffectID::FixedDamageIncrease)
                 .map(|s| ability::correction(self.ability(actor, s)))
                 .unwrap_or(1.0)
@@ -80,11 +99,11 @@ impl Battle<'_> {
         if let Some(SkillMasterDataEffectData::RandomAttack(data)) = &skill.effect_data {
             for _ in 0..data.hit_count {
                 let target = targets[self.random.next_bounded(targets.len() as u32) as usize];
-                self.skill_hit(actor, target, skill, fixed)?;
+                self.skill_hit(actor, target, skill, fixed, double_probability)?;
             }
         } else {
             for target in targets {
-                self.skill_hit(actor, target, skill, fixed)?;
+                self.skill_hit(actor, target, skill, fixed, double_probability)?;
             }
         }
         Ok(())
@@ -96,16 +115,37 @@ impl Battle<'_> {
         target: usize,
         skill: &SkillMasterData,
         fixed: f32,
+        double_probability: Option<f32>,
     ) -> Result<(), crate::Error> {
         use SkillMasterDataEffectData as D;
         if skill.effect_id == SkillEffectID::Attack {
-            let damage = skill::attack_damage(
-                skill,
-                self.stat(actor, true),
-                self.stat(target, false),
-                fixed,
-                &mut self.random,
-            )?;
+            if !self.alive(target) {
+                return Ok(());
+            }
+            let damage = match skill.damage_value_type {
+                SkillDamageValueType::Fixed => damage::quest_fixed_hit(
+                    skill.correction_value,
+                    fixed,
+                    double_probability,
+                    0.0,
+                    &mut self.random,
+                )?,
+                SkillDamageValueType::Rate => {
+                    let input = damage::Rate {
+                        attack: self.stat(actor, true),
+                        defense: self.stat(target, false),
+                        sequence: 1.0,
+                        skill: skill.correction_value,
+                        affinity: 1.0,
+                        hit_modifier: 1.0,
+                        extra: 0.0,
+                        critical: 1.0,
+                        reduction: 0.0,
+                    };
+                    damage::rate_before_cap(input, &mut self.random)?
+                        .resolve_quest(double_probability, &mut self.random)?
+                }
+            };
             self.apply_damage(actor, target, damage);
             self.incapacitated(target);
             return Ok(());

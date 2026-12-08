@@ -141,3 +141,100 @@ fn skill_recovery_and_revival_keep_fractional_hp_in_the_shared_rules() {
     assert!(revive(&mut down, f32::MIN_POSITIVE).unwrap());
     assert_eq!(down.current_hp, 0.5);
 }
+
+#[test]
+fn arena_and_guild_fixed_skills_use_the_explicit_ability_flag() {
+    let base = MasterData::new(ProcessedMasterData {
+        characters: vec![CharacterMasterData {
+            id: 1001,
+            skill_ids: vec![1],
+            skill1_id: 1,
+            ability_ids: vec![2],
+            ..Default::default()
+        }],
+        skills: vec![SkillMasterData {
+            id: 1,
+            effect_id: SkillEffectID::Attack,
+            activation_rate: 1.0,
+            correction_value: 2000.0,
+            max_activation_count: u32::MAX,
+            target_range: SkillTargetRange::Single,
+            target_side: SkillTargetSide::Enemy,
+            damage_value_type: SkillDamageValueType::Fixed,
+            ..Default::default()
+        }],
+        abilities: vec![AbilityMasterData {
+            id: 2,
+            allowed_attributes: vec![CharacterAttribute::Slash],
+            activation_rate: 1.0,
+            max_activation_count: u32::MAX,
+            effect_id: AbilityEffectID::FixedDamageIncrease,
+            activation_condition: AbilityActivationConditionData {
+                condition_id: AbilityConditionID::SkillAttack,
+                ..Default::default()
+            },
+            effect_data: Some(AbilityMasterDataEffectData::Correction(
+                AbilityCorrectionData {
+                    correction_value: 2.0,
+                },
+            )),
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+    .unwrap();
+    let party = |equipped: bool| {
+        (0..2)
+            .map(|side| Combatant {
+                character: game_logic::follower::prepare_character(
+                    &base,
+                    &game_logic::follower::Loadout {
+                        character_id: 1001,
+                        followers: [None; 2],
+                        main_skill_id: 1,
+                        ability_ids: if equipped { vec![2] } else { vec![] },
+                    },
+                    u64::from(side),
+                )
+                .map(|mut actor| {
+                    actor.hp = HitPoints {
+                        max_hp: 10000.0,
+                        current_hp: 10000.0,
+                    };
+                    actor
+                })
+                .unwrap(),
+                side,
+                guild_id: 0,
+                position: Position::new(1).unwrap(),
+                formation: Correction::default(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let disabled = base
+        .clone()
+        .with_fixed_damage_abilities([(1, false)])
+        .unwrap();
+    let enabled = base
+        .clone()
+        .with_fixed_damage_abilities([(1, true)])
+        .unwrap();
+    for mode in [Mode::Arena, Mode::GuildBattle] {
+        assert!(Battle::new(&base, mode, party(true), 42, vec![]).is_err());
+        let mut disabled_ability = Battle::new(&disabled, mode, party(true), 42, vec![]).unwrap();
+        let mut no_ability = Battle::new(&disabled, mode, party(false), 42, vec![]).unwrap();
+        let mut enabled_ability = Battle::new(&enabled, mode, party(true), 42, vec![]).unwrap();
+        let turn = disabled_ability.step().unwrap().unwrap();
+        assert_eq!(no_ability.step().unwrap(), Some(turn.clone()));
+        assert_eq!(no_ability.random_state(), disabled_ability.random_state());
+        assert!(turn.events.iter().any(|event| matches!(
+            event,
+            game_logic::battle::Event::Damage { amount: 2000.0, .. }
+        )));
+        let boosted = enabled_ability.step().unwrap().unwrap();
+        assert!(boosted.events.iter().any(|event| matches!(
+            event,
+            game_logic::battle::Event::Damage { amount: 4000.0, .. }
+        )));
+    }
+}

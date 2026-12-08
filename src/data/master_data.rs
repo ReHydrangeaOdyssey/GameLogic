@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 pub struct MasterData {
     tactics_table: crate::tactics::packed::Table,
     composite_skills: BTreeMap<u32, crate::composite_skill::CompositeSkill>,
+    fixed_damage_ability: BTreeMap<u32, bool>,
     characters: BTreeMap<u32, CharacterMasterData>,
     skills: BTreeMap<u32, SkillMasterData>,
     abilities: BTreeMap<u32, AbilityMasterData>,
@@ -35,6 +36,7 @@ impl MasterData {
         let mut result = Self {
             tactics_table: crate::tactics::packed::Table::new(&data.tactics)?,
             composite_skills: BTreeMap::new(),
+            fixed_damage_ability: BTreeMap::new(),
             characters: BTreeMap::new(),
             skills: BTreeMap::new(),
             abilities: BTreeMap::new(),
@@ -118,6 +120,42 @@ impl MasterData {
 
     pub fn composite_skill(&self, id: u32) -> Option<&crate::composite_skill::CompositeSkill> {
         self.composite_skills.get(&id)
+    }
+    pub fn with_fixed_damage_abilities(
+        mut self,
+        values: impl IntoIterator<Item = (u32, bool)>,
+    ) -> Result<Self, Error> {
+        for (id, enabled) in values {
+            let skill = self.skill(id)?;
+            if skill.effect_id != SkillEffectID::Attack
+                || skill.damage_value_type != SkillDamageValueType::Fixed
+            {
+                return Err(Error::InvalidValue("fixed damage Ability skill"));
+            }
+            insert(
+                &mut self.fixed_damage_ability,
+                id,
+                enabled,
+                "fixed damage Ability skill",
+                true,
+            )?;
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn fixed_damage_ability(&self, skill: &SkillMasterData) -> Result<bool, Error> {
+        if skill.effect_id != SkillEffectID::Attack
+            || skill.damage_value_type != SkillDamageValueType::Fixed
+        {
+            return Ok(false);
+        }
+        self.fixed_damage_ability
+            .get(&skill.id)
+            .copied()
+            .ok_or(Error::MissingMasterData {
+                kind: "fixed damage Ability flag",
+                id: skill.id,
+            })
     }
     pub fn skill(&self, id: u32) -> Result<&SkillMasterData, Error> {
         self.skills

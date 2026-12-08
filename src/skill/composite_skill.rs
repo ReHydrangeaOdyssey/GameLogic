@@ -18,9 +18,29 @@ impl CompositeSkill {
             return Err(Error::InvalidValue("skill probability level"));
         }
         let main = &self.main_effect.effect;
+        let double_effects = self
+            .sub_effects
+            .iter()
+            .filter(|component| component.code == "DAMAGE_X2")
+            .count();
+        if self.main_effect.code == "DAMAGE_X2"
+            || double_effects > 1
+            || (double_effects != 0 && main.effect_id != SkillEffectID::Attack)
+        {
+            return Err(Error::InvalidValue("Skill DAMAGE_X2 placement"));
+        }
         for component in std::iter::once(&self.main_effect).chain(&self.sub_effects) {
             if component.code.is_empty() || component.effect.id != main.id {
                 return Err(Error::InvalidValue("skill component"));
+            }
+            if component.code == "DAMAGE_X2" {
+                if component.random_hit_range.is_some()
+                    || self.probability_level.is_none_or(|level| level == 0)
+                    || component.level.is_some_and(|level| level > 7)
+                {
+                    return Err(Error::InvalidValue("Skill DAMAGE_X2 data"));
+                }
+                continue;
             }
             let maximum = if component.code == "FRIEND_ONE_REVIVE" {
                 3
@@ -35,8 +55,7 @@ impl CompositeSkill {
             {
                 return Err(Error::InvalidValue("missing skill effect level"));
             }
-            if (component.effect.effect_id == SkillEffectID::StatusAbnormality
-                || component.code == "DAMAGE_X2")
+            if component.effect.effect_id == SkillEffectID::StatusAbnormality
                 && self.probability_level.is_none_or(|level| level == 0)
             {
                 return Err(Error::InvalidValue("missing skill probability level"));
