@@ -2,6 +2,7 @@
 use crate::{Error, nonnegative, pseudorandom::Random};
 
 pub const MAX_DAMAGE: f32 = 99_999.0;
+const DEF_COEFFICIENT: f32 = f32::from_bits(0x3eaa_aaab);
 const MINIMUM_THRESHOLD: f32 = 300.0;
 const MINIMUM_BASE: f32 = 250.0;
 const MINIMUM_SPAN: f32 = 50.0;
@@ -51,6 +52,11 @@ pub fn minimum_adjust(value: f32, samples: &mut impl Samples) -> Result<f32, Err
     Ok(value.max(MINIMUM_BASE + offset))
 }
 
+pub fn defense_term(defense: f32) -> f32 {
+    // F = DEF × the rounded binary32 coefficient for 1/3. Defense-ignoring callers pass 0.
+    defense * DEF_COEFFICIENT
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Normal {
     pub attack: f32,
@@ -72,8 +78,8 @@ pub fn normal(input: Normal, samples: &mut impl Samples) -> Result<f32, Error> {
         input.reduction,
     ])?;
     validate(&input.multipliers)?;
-    // B=(ATK-DEF/3)*R+H; M=C*attach*attack*critical*type_up*type_down.
-    let base = (input.attack - input.defense / 3.0) * multiplier(samples)? + input.hp_bonus;
+    // B=(ATK-F)*R+H; M=C*attach*attack*critical*type_up*type_down.
+    let base = (input.attack - defense_term(input.defense)) * multiplier(samples)? + input.hp_bonus;
     let modifiers = input.multipliers.into_iter().fold(1.0, |m, v| m * v);
     // D=min(MinimumAdjust(B*M)*tray,99999)*max(0,1-reduction).
     let adjusted = minimum_adjust(base * modifiers, samples)?;
@@ -119,8 +125,8 @@ pub fn rate_before_cap(input: Rate, samples: &mut impl Samples) -> Result<Pendin
         input.critical,
         input.reduction,
     ])?;
-    // B=(ATK*sequence-DEF/3)*R; defense=0 for an explicitly resolved ignore effect.
-    let base = (input.attack * input.sequence - input.defense / 3.0) * multiplier(samples)?;
+    // B=(ATK*sequence-F)*R; defense=0 for an explicitly resolved ignore effect.
+    let base = (input.attack * input.sequence - defense_term(input.defense)) * multiplier(samples)?;
     let adjusted = minimum_adjust(base, samples)?;
     // Uncapped = MinimumAdjust(B) × Skill × affinity × HIT modifier.
     Ok(PendingRateHit {

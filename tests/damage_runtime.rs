@@ -8,6 +8,83 @@ use game_logic::{
 };
 
 #[test]
+fn rounded_defense_coefficient_preserves_minimum_damage_draws() {
+    use game_logic::{
+        Error,
+        battle::damage::{self, Normal, Rate, Samples},
+    };
+
+    struct BoundarySamples(Random);
+    impl Samples for BoundarySamples {
+        fn unit(&mut self) -> Result<f32, Error> {
+            Ok(0.5)
+        }
+
+        fn minimum_offset(&mut self) -> Result<f32, Error> {
+            self.0.minimum_offset()
+        }
+    }
+
+    let attack = f32::from_bits(0x43d6_2aaa);
+    let defense = 385.0;
+    assert_eq!(damage::defense_term(defense).to_bits(), 0x4300_5556);
+    let normal = Normal {
+        attack,
+        defense,
+        hp_bonus: 0.0,
+        multipliers: [1.0; 6],
+        tray: 1.0,
+        reduction: 0.0,
+    };
+    let rate = Rate {
+        attack,
+        defense,
+        sequence: 1.0,
+        skill: 1.0,
+        affinity: 1.0,
+        hit_modifier: 1.0,
+        extra: 0.0,
+        critical: 1.0,
+        reduction: 0.0,
+    };
+    let mut samples = BoundarySamples(Random::from_state(0));
+    let check = |result: Result<f32, Error>, state| {
+        assert_eq!(result.unwrap().to_bits(), 0x4395_ffff);
+        assert_eq!(state, 1_876_011_003_808_476_466);
+    };
+    check(damage::normal(normal, &mut samples), samples.0.state());
+    samples.0 = Random::from_state(0);
+    check(damage::rate(rate, &mut samples), samples.0.state());
+    samples.0 = Random::from_state(0);
+    check(
+        damage::secondary(attack, defense, 1.0, 0.0, &mut samples),
+        samples.0.state(),
+    );
+    samples.0 = Random::from_state(0);
+    let hp = HitPoints {
+        max_hp: 100.0,
+        current_hp: 100.0,
+    };
+    check(
+        damage::counter(attack, defense, hp, 0, 0.0, 0.0, &mut samples),
+        samples.0.state(),
+    );
+    samples.0 = Random::from_state(0);
+    assert_eq!(
+        damage::normal(
+            Normal {
+                defense: 0.0,
+                ..normal
+            },
+            &mut samples
+        )
+        .unwrap(),
+        attack
+    );
+    assert_eq!(samples.0.state(), 0);
+}
+
+#[test]
 fn resolved_damage_advances_identical_battles_deterministically() {
     let master = MasterData::new(ProcessedMasterData {
         characters: [1001, 11_001]
