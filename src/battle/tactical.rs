@@ -117,12 +117,6 @@ impl Battle<'_> {
             }
         }
         let tactics = self.tactics_correction(i, if attack { Stat::Attack } else { Stat::Defense });
-        // Stat=base*(1+formation)*(1+clamp(buff-debuff,-1,3))*(1+KO)*(1+tactics).
-        (base
-            * (1.0 + formation)
-            * (1.0 + buff.clamp(-1.0, 3.0))
-            * (1.0 + ally_correction)
-            * (1.0 + tactics))
-            .max(0.0)
+        super::damage::effective_stat(base, formation, buff, ally_correction, tactics)
     }
 }

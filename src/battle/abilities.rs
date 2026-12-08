@@ -234,14 +234,14 @@ impl Battle<'_> {
 
     pub(super) fn apply_damage(&mut self, actor: usize, target: usize, damage: f32) {
         let hp = self.combatants[target].character.hp.current_hp;
-        let survives = hp >= SURVIVAL_HP
-            && hp - damage <= 0.0
+        let survives = hp > 0.0
+            && damage >= hp
             && self
                 .activate_effect(target, AbilityEffectID::SurviveAtOneHp)
                 .is_some();
-        // HP1 endurance limits D=min(D,HP-1) before the f32 subtraction.
+        // HP1 endurance limits D to HP - min(HP, 1), so it never heals a survivor.
         let damage = if survives {
-            damage.min(hp - SURVIVAL_HP)
+            damage.min(hp - hp.min(SURVIVAL_HP))
         } else {
             damage
         };

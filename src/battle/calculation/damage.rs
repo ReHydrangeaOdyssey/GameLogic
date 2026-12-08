@@ -268,7 +268,16 @@ pub fn secondary(
     )
 }
 
-/// Fixed offline Quest poison damage, independent of application probability.
+/// Shared effective ATK/DEF after mode-specific base assembly.
+pub fn effective_stat(base: f32, formation: f32, buff: f32, ko: f32, tactics: f32) -> f32 {
+    // Stat = base × (1 + formation) × (1 + clamp(buff - debuff, -1, 3)) × (1 + KO) × (1 + tactics).
+    let formed = base * (1.0 + formation);
+    let modified = formed * (1.0 + buff.clamp(-1.0, 3.0));
+    let after_ko = modified * (1.0 + ko);
+    (after_ko * (1.0 + tactics)).max(0.0)
+}
+
+/// Fixed poison damage, independent of application probability.
 pub fn poison(max_hp: f32) -> Result<f32, Error> {
     validate(&[max_hp])?;
     // D=min(HP_max*100/1000,5000), retaining f32 evaluation order.
