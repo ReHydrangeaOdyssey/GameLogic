@@ -176,17 +176,23 @@ impl Battle<'_> {
         predicate: impl Fn(&Self, usize, usize) -> bool,
     ) -> Option<(usize, usize)> {
         let side = self.combatants[actor].side;
+        let is_reaction = matches!(
+            effect,
+            AbilityEffectID::DrawAggro | AbilityEffectID::Pursuit
+        );
         let mut candidates = Vec::new();
         for i in 0..self.combatants.len() {
             if !self.alive(i) || (self.combatants[i].side == side) != same_side {
                 continue;
             }
             if let Some(s) = self.slot(i, effect) {
-                // Exhaustion is checked before candidate shuffling. Turn flags are checked after selection.
-                if self.combatants[i].character.ability_states[s].activation_count
-                    < self.ability(i, s).max_activation_count
-                    && predicate(self, i, s)
-                {
+                let eligible = if is_reaction {
+                    self.reaction_available(i, effect) && self.eligible(i, s)
+                } else {
+                    self.combatants[i].character.ability_states[s].activation_count
+                        < self.ability(i, s).max_activation_count
+                };
+                if eligible && predicate(self, i, s) {
                     candidates.push((i, s));
                 }
             }
@@ -196,10 +202,17 @@ impl Battle<'_> {
         let (i, slot) = candidates.first().copied()?;
         if self.roll(i, slot) {
             self.mark(i, slot);
+            if is_reaction {
+                self.skill_reaction_used_effects[i].insert(effect);
+            }
             Some((i, slot))
         } else {
             None
         }
+    }
+
+    pub(super) fn reaction_available(&self, i: usize, effect: AbilityEffectID) -> bool {
+        self.alive(i) && !self.skill_reaction_used_effects[i].contains(&effect)
     }
 
     pub(super) fn incapacitated(&mut self, i: usize) {

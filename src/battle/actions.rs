@@ -261,7 +261,7 @@ impl Battle<'_> {
     }
 
     fn counter(&mut self, actor: usize, target: usize) -> Result<(), crate::Error> {
-        if self.counter_used {
+        if self.counter_used || !self.reaction_available(target, AbilityEffectID::Counter) {
             return Ok(());
         }
         if let Some(slot) = self.slot(target, AbilityEffectID::Counter)
@@ -271,6 +271,7 @@ impl Battle<'_> {
                 .is_none()
         {
             self.mark(target, slot);
+            self.skill_reaction_used_effects[target].insert(AbilityEffectID::Counter);
             self.counter_used = true;
             self.secondary_damage(target, actor, actor)?;
         }

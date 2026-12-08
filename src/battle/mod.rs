@@ -91,6 +91,7 @@ pub struct Battle<'a> {
     pub(super) effects: Vec<crate::tactics::packed::BattleEffect>,
     pub(super) events: Vec<Event>,
     pub(super) counter_used: bool,
+    pub(super) skill_reaction_used_effects: Vec<std::collections::BTreeSet<AbilityEffectID>>,
     pub(super) death_processed: Vec<bool>,
 }
 
@@ -129,6 +130,7 @@ impl<'a> Battle<'a> {
             effects,
             events: Vec::new(),
             counter_used: false,
+            skill_reaction_used_effects: vec![Default::default(); count],
             death_processed: vec![false; count],
         };
         for c in &mut battle.combatants {
@@ -189,6 +191,9 @@ impl<'a> Battle<'a> {
             self.refill();
         }
         self.counter_used = false;
+        for used in &mut self.skill_reaction_used_effects {
+            used.clear();
+        }
         for c in &mut self.combatants {
             for state in &mut c.character.ability_states {
                 state.activated_this_turn = false;
