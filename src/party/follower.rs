@@ -83,19 +83,17 @@ pub fn party_status(
     body: &CharacterMasterData,
     followers: [Option<&CharacterMasterData>; FOLLOWER_SLOT_COUNT],
 ) -> Result<PartyCharacterStatus, Error> {
+    crate::data::character_id::validate_distinct_characters(
+        std::iter::once(body.id).chain(followers.iter().flatten().map(|follower| follower.id)),
+    )
+    .map_err(|_| Error::InvalidFollower)?;
     for (slot, follower) in followers.iter().enumerate() {
         if let Some(follower) = follower
-            && (follower.id == body.id
-                || follower.rarity > body.rarity
+            && (follower.rarity > body.rarity
                 || (slot == LOWER_RARITY_SLOT && follower.rarity == body.rarity))
         {
             return Err(Error::InvalidFollower);
         }
-    }
-    if let [Some(a), Some(b)] = followers
-        && a.id == b.id
-    {
-        return Err(Error::InvalidFollower);
     }
     let mut status = PartyCharacterStatus {
         id: body.id,

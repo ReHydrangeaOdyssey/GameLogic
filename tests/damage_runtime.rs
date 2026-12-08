@@ -10,12 +10,15 @@ use game_logic::{
 #[test]
 fn resolved_damage_advances_identical_battles_deterministically() {
     let master = MasterData::new(ProcessedMasterData {
-        characters: vec![CharacterMasterData {
-            id: 1,
-            skill_ids: vec![1],
-            skill1_id: 1,
-            ..Default::default()
-        }],
+        characters: [1001, 11_001]
+            .into_iter()
+            .map(|id| CharacterMasterData {
+                id,
+                skill_ids: vec![1],
+                skill1_id: 1,
+                ..Default::default()
+            })
+            .collect(),
         skills: vec![SkillMasterData {
             id: 1,
             effect_id: SkillEffectID::Attack,
@@ -28,10 +31,10 @@ fn resolved_damage_advances_identical_battles_deterministically() {
         ..Default::default()
     })
     .unwrap();
-    let combatants = (0..2)
+    let combatants: Vec<_> = (0..2)
         .map(|side| Combatant {
             character: CharacterBattle {
-                id: 1,
+                id: 1001,
                 owner_player_id: u64::from(side),
                 hp: HitPoints {
                     max_hp: 10000.0,
@@ -50,6 +53,21 @@ fn resolved_damage_advances_identical_battles_deterministically() {
             formation: Correction::default(),
         })
         .collect();
+    let first = master.character(1001).unwrap();
+    let variant = master.character(11_001).unwrap();
+    assert!(game_logic::follower::party_status(first, [Some(variant), None]).is_err());
+    let mut duplicate = combatants[0].clone();
+    duplicate.character.id = variant.id;
+    duplicate.position = Position::new(2).unwrap();
+    let mut invalid_party = combatants.clone();
+    invalid_party.push(duplicate);
+    assert!(matches!(
+        Battle::new(&master, Mode::Arena, invalid_party, 42, vec![]),
+        Err(game_logic::Error::DuplicateId {
+            kind: "base character",
+            id: 1001
+        })
+    ));
     let mut battle = Battle::new(&master, Mode::Arena, combatants, 42, vec![]).unwrap();
     let mut replay = battle.clone();
     let turn = battle.step().unwrap().unwrap();

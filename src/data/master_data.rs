@@ -1,7 +1,7 @@
 pub(crate) const MAX_CHARACTER_BP: u16 = 99;
 const MAX_CHARACTER_TACTICS: usize = 2;
 
-use crate::{Error, model::*};
+use crate::{Error, data::character_id::CharacterId, model::*};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
@@ -64,6 +64,7 @@ impl MasterData {
             {
                 return Err(Error::InvalidValue("character master"));
             }
+            CharacterId::try_from(character.id)?.validate_bp(character.bp as u8)?;
             for &id in &character.skill_ids {
                 result.skill(id)?;
             }

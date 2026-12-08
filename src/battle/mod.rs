@@ -279,16 +279,18 @@ impl<'a> Battle<'a> {
 
 fn validate_combatants(master: &MasterData, combatants: &[Combatant]) -> Result<(), Error> {
     for side in BATTLE_SIDES {
-        let count = combatants.iter().filter(|c| c.side == side).count();
+        let members = || combatants.iter().filter(|c| c.side == side);
+        let count = members().count();
         if !(1..=crate::formation::MAX_PARTY_SIZE).contains(&count) {
             return Err(Error::InvalidFormation);
         }
+        crate::data::character_id::validate_distinct_characters(members().map(|c| c.character.id))?;
     }
     for (i, c) in combatants.iter().enumerate() {
         if c.side > DEFENDING_SIDE
-            || combatants[..i].iter().any(|p| {
-                p.side == c.side && (p.position == c.position || p.character.id == c.character.id)
-            })
+            || combatants[..i]
+                .iter()
+                .any(|p| p.side == c.side && p.position == c.position)
         {
             return Err(Error::InvalidFormation);
         }
