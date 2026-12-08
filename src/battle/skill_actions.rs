@@ -40,11 +40,12 @@ impl Battle<'_> {
                 self.skill_component(
                     actor,
                     &component.effect,
+                    Some(&component.code),
                     if index == 0 { double_probability } else { None },
                 )?;
             }
         } else {
-            self.skill_component(actor, skill, None)?;
+            self.skill_component(actor, skill, None, None)?;
         }
         Ok(())
     }
@@ -53,6 +54,7 @@ impl Battle<'_> {
         &mut self,
         actor: usize,
         skill: &SkillMasterData,
+        code: Option<&str>,
         double_probability: Option<f32>,
     ) -> Result<(), crate::Error> {
         let side = self.combatants[actor].side;
@@ -80,12 +82,18 @@ impl Battle<'_> {
             })
             .map(|(i, c)| (i, c.position, &c.character))
             .collect();
-        let targets = skill::targets(
-            skill,
-            self.combatants[actor].position,
-            &candidates,
-            &mut self.random,
-        );
+        let targets = if code == Some("FRIEND_MOST_DAMAGED_HEAL_HP") {
+            super::healing::most_damaged(&candidates)
+                .into_iter()
+                .collect()
+        } else {
+            skill::targets(
+                skill,
+                self.combatants[actor].position,
+                &candidates,
+                &mut self.random,
+            )
+        };
         if targets.is_empty() {
             return Ok(());
         }
