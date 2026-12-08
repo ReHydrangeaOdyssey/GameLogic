@@ -119,7 +119,6 @@ pub fn priority_placement(
     Ok(placed)
 }
 
-/// Geometry is evaluated in the target party's formation coordinates.
 pub fn normal_targets(
     attribute: CharacterAttribute,
     attacker: Position,
@@ -127,15 +126,35 @@ pub fn normal_targets(
     origin: Option<Position>,
     single: bool,
 ) -> Vec<usize> {
+    normal_target_selection(attribute, attacker, positions, origin, single).indices
+}
+
+pub struct NormalTargetSelection {
+    pub indices: Vec<usize>,
+    /// Zero-based (column, row) of the selected strike area in target formation coordinates.
+    pub strike_origin: Option<(u8, u8)>,
+}
+
+/// Geometry is evaluated in the target party's formation coordinates.
+pub fn normal_target_selection(
+    attribute: CharacterAttribute,
+    attacker: Position,
+    positions: &[Position],
+    origin: Option<Position>,
+    single: bool,
+) -> NormalTargetSelection {
     let mut candidates: Vec<_> = (0..positions.len()).collect();
     if single {
         candidates.sort_by_key(|&i| positions[i]);
         candidates.truncate(1);
-        return candidates;
     }
-    if positions.is_empty() {
-        return candidates;
+    if single || positions.is_empty() {
+        return NormalTargetSelection {
+            indices: candidates,
+            strike_origin: None,
+        };
     }
+    let mut strike_origin = None;
     // Opposing formations face each other: own position 1 shares a lane with enemy position 3.
     let origin_column = origin
         .map(Position::column)
@@ -183,6 +202,7 @@ pub fn normal_targets(
                     )
                 })
                 .unwrap();
+            strike_origin = Some((col, row));
             candidates.retain(|&i| {
                 let p = positions[i];
                 p.row() >= row
@@ -193,7 +213,10 @@ pub fn normal_targets(
         }
     }
     candidates.sort_by_key(|&i| (positions[i].row(), positions[i].column()));
-    candidates
+    NormalTargetSelection {
+        indices: candidates,
+        strike_origin,
+    }
 }
 
 pub(crate) fn best_column(positions: &[Position], preferred: u8) -> u8 {

@@ -1306,3 +1306,23 @@ fn quest_target_board_keeps_every_occupied_hit_in_formation_order() {
     assert_eq!(random.state(), expected.state());
     assert!(board.resolve_hits([pos(4)]).is_err());
 }
+
+#[test]
+fn strike_target_selection_exposes_the_area_chosen_by_the_battle() {
+    use game_logic::{
+        formation::{Position, normal_target_selection, normal_targets},
+        model::CharacterAttribute::Strike,
+    };
+    let pos = |slot| Position::new(slot).unwrap();
+    let positions = [pos(1), pos(2), pos(4), pos(8)];
+    let selection = normal_target_selection(Strike, pos(1), &positions, None, false);
+    assert_eq!(selection.strike_origin, Some((1, 0)));
+    assert_eq!(selection.indices, [1, 0, 2]);
+    assert_eq!(
+        normal_targets(Strike, pos(1), &positions, None, false),
+        selection.indices
+    );
+    let single = normal_target_selection(Strike, pos(1), &positions, None, true);
+    assert_eq!(single.indices, [0]);
+    assert_eq!(single.strike_origin, None);
+}
