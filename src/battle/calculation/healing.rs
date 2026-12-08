@@ -34,8 +34,8 @@ pub fn revive(hp: &mut HitPoints, rate: f32) -> Result<bool, Error> {
     if hp.current_hp != 0.0 || hp.max_hp == 0.0 || rate == 0.0 {
         return Ok(false);
     }
-    // Revived HP = min(max HP, max(1, max HP × rate)).
-    hp.current_hp = (hp.max_hp * rate).max(1.0).min(hp.max_hp);
+    // Revived HP = min(max HP, max(1, trunc(max HP × rate))).
+    hp.current_hp = (hp.max_hp * rate).trunc().max(1.0).min(hp.max_hp);
     Ok(true)
 }
 

@@ -123,7 +123,7 @@ fn poison_ticks_on_third_turn_and_reapplication_preserves_cycle() {
 }
 
 #[test]
-fn skill_recovery_and_revival_keep_fractional_hp_in_the_shared_rules() {
+fn skill_recovery_and_revival_apply_their_own_rounding_rules() {
     use game_logic::battle::healing::{heal, revive};
     let mut living = HitPoints {
         max_hp: 10.0,
@@ -140,6 +140,12 @@ fn skill_recovery_and_revival_keep_fractional_hp_in_the_shared_rules() {
     assert!(!revive(&mut down, 0.0).unwrap());
     assert!(revive(&mut down, f32::MIN_POSITIVE).unwrap());
     assert_eq!(down.current_hp, 0.5);
+    let mut another = HitPoints {
+        max_hp: 101.0,
+        current_hp: 0.0,
+    };
+    assert!(revive(&mut another, 0.25).unwrap());
+    assert_eq!(another.current_hp, 25.0);
 }
 
 #[test]
