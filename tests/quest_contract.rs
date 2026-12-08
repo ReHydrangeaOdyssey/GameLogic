@@ -1326,3 +1326,30 @@ fn strike_target_selection_exposes_the_area_chosen_by_the_battle() {
     assert_eq!(single.indices, [0]);
     assert_eq!(single.strike_origin, None);
 }
+
+#[test]
+fn character_id_validates_the_decimal_components_and_groups_party_variants() {
+    use game_logic::data::character_id::{
+        CharacterFlag, CharacterId, validate_distinct_characters,
+    };
+    for id in [1_234, 11_234, 21_234, 1_301_234, 901_234, 9_929_999] {
+        let parsed = CharacterId::try_from(id).unwrap();
+        assert_eq!(parsed.value(), id);
+    }
+    for id in [999, 31_234, 9_930_000, 10_001_234, u32::MAX] {
+        assert!(CharacterId::try_from(id).is_err());
+    }
+    let variant = CharacterId::compose(13, CharacterFlag::Shingi, 1_234).unwrap();
+    assert_eq!(variant.value(), 1_311_234);
+    assert_eq!(variant.base(), 1_234);
+    assert!(variant.validate_bp(13).is_ok());
+    assert!(variant.validate_bp(12).is_err());
+    assert!(
+        CharacterId::try_from(1_234)
+            .unwrap()
+            .validate_bp(42)
+            .is_ok()
+    );
+    assert!(validate_distinct_characters([1_234, 11_234]).is_err());
+    assert!(validate_distinct_characters([1_234, 11_235]).is_ok());
+}
