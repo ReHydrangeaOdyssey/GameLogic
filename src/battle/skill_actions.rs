@@ -36,6 +36,10 @@ impl Battle<'_> {
     ) -> Result<(), crate::Error> {
         let side = self.combatants[actor].side;
         let revival = matches!(&skill.effect_data, Some(SkillMasterDataEffectData::Heal(v)) if v.can_heal_incapacitated);
+        if matches!(&skill.effect_data, Some(SkillMasterDataEffectData::Heal(v)) if revival && v.heal_rate <= 0.0)
+        {
+            return Ok(());
+        }
         let candidates: Vec<_> = self
             .combatants
             .iter()
@@ -46,7 +50,12 @@ impl Battle<'_> {
                     SkillTargetSide::Enemy => c.side != side,
                     SkillTargetSide::SelfTarget => *i == actor,
                 };
-                side_match && (c.character.hp.current_hp == 0.0) == revival
+                side_match
+                    && if revival {
+                        c.character.hp.current_hp == 0.0 && c.character.hp.max_hp > 0.0
+                    } else {
+                        c.character.hp.current_hp > 0.0
+                    }
             })
             .map(|(i, c)| (i, c.position, &c.character))
             .collect();
@@ -136,8 +145,16 @@ impl Battle<'_> {
             Some(D::Heal(v)) => {
                 let hp = &mut self.combatants[target].character.hp;
                 // Skill recovery = target maximum HP * heal rate.
-                let amount = hp.max_hp * v.heal_rate;
-                hp.heal(amount);
+                let amount = if v.can_heal_incapacitated {
+                    if !super::healing::revive(hp, v.heal_rate)? {
+                        return Ok(());
+                    }
+                    hp.current_hp
+                } else {
+                    let amount = hp.max_hp * v.heal_rate;
+                    super::healing::heal(hp, amount)?;
+                    amount
+                };
                 self.combatants[target]
                     .character
                     .status_abnormalities

@@ -121,3 +121,23 @@ fn poison_ticks_on_third_turn_and_reapplication_preserves_cycle() {
     assert_eq!(character.status_abnormalities[0].poison_cycle_turns, 0);
     assert_eq!(random.state(), 42);
 }
+
+#[test]
+fn skill_recovery_and_revival_keep_fractional_hp_in_the_shared_rules() {
+    use game_logic::battle::healing::{heal, revive};
+    let mut living = HitPoints {
+        max_hp: 10.0,
+        current_hp: 0.5,
+    };
+    heal(&mut living, 9.0).unwrap();
+    assert_eq!(living.current_hp, 10.0);
+    assert!(!revive(&mut living, 0.25).unwrap());
+    let mut down = HitPoints {
+        max_hp: 0.5,
+        current_hp: 0.0,
+    };
+    assert!(heal(&mut down, 0.5).is_err());
+    assert!(!revive(&mut down, 0.0).unwrap());
+    assert!(revive(&mut down, f32::MIN_POSITIVE).unwrap());
+    assert_eq!(down.current_hp, 0.5);
+}
