@@ -2,6 +2,7 @@
 use crate::{Error, nonnegative, pseudorandom::Random};
 
 pub const MAX_DAMAGE: f32 = 99_999.0;
+const DEF_COEFFICIENT: f32 = f32::from_bits(0x3eaa_aaab);
 const MINIMUM_THRESHOLD: f32 = 300.0;
 const MINIMUM_BASE: f32 = 250.0;
 const MINIMUM_SPAN: f32 = 50.0;
@@ -51,6 +52,16 @@ pub fn minimum_adjust(value: f32, samples: &mut impl Samples) -> Result<f32, Err
     Ok(value.max(MINIMUM_BASE + offset))
 }
 
+pub fn defense_term(defense: f32) -> f32 {
+    // F = DEF × the rounded binary32 coefficient for 1/3. Defense-ignoring callers pass 0.
+    defense * DEF_COEFFICIENT
+}
+
+pub fn attack_after_defense(attack: f32, defense: f32) -> f32 {
+    // ATK − DEF × the binary32 coefficient is rounded once.
+    (-DEF_COEFFICIENT).mul_add(defense, attack)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Normal {
     pub attack: f32,
@@ -72,8 +83,9 @@ pub fn normal(input: Normal, samples: &mut impl Samples) -> Result<f32, Error> {
         input.reduction,
     ])?;
     validate(&input.multipliers)?;
-    // B=(ATK-DEF/3)*R+H; M=C*attach*attack*critical*type_up*type_down.
-    let base = (input.attack - input.defense / 3.0) * multiplier(samples)? + input.hp_bonus;
+    // B=(ATK-F)*R+H; M=C*attach*attack*critical*type_up*type_down.
+    let base =
+        attack_after_defense(input.attack, input.defense) * multiplier(samples)? + input.hp_bonus;
     let modifiers = input.multipliers.into_iter().fold(1.0, |m, v| m * v);
     // D=min(MinimumAdjust(B*M)*tray,99999)*max(0,1-reduction).
     let adjusted = minimum_adjust(base * modifiers, samples)?;
@@ -88,7 +100,7 @@ pub struct Rate {
     /// Normalized Proto correction, never divide by 1000 again.
     pub skill: f32,
     pub affinity: f32,
-    /// RAMP, DAMAGE_X2 or CSV attribute modifiers applied before the cap.
+    /// Other resolved HIT modifiers applied before the cap.
     pub hit_modifier: f32,
     pub extra: f32,
     pub critical: f32,
@@ -96,6 +108,18 @@ pub struct Rate {
 }
 
 pub fn rate(input: Rate, samples: &mut impl Samples) -> Result<f32, Error> {
+    rate_before_cap(input, samples)?.finish(false)
+}
+
+/// Keeps one generated RATE hit pending until HIT-dependent modifiers have been resolved.
+pub struct PendingRateHit {
+    uncapped: f32,
+    extra: f32,
+    critical: f32,
+    reduction: f32,
+}
+
+pub fn rate_before_cap(input: Rate, samples: &mut impl Samples) -> Result<PendingRateHit, Error> {
     validate(&[
         input.attack,
         input.defense,
@@ -107,12 +131,44 @@ pub fn rate(input: Rate, samples: &mut impl Samples) -> Result<f32, Error> {
         input.critical,
         input.reduction,
     ])?;
-    // B=(ATK*sequence-DEF/3)*R; defense=0 for an explicitly resolved ignore effect.
-    let base = (input.attack * input.sequence - input.defense / 3.0) * multiplier(samples)?;
+    // B=(ATK*sequence-F)*R; defense=0 for an explicitly resolved ignore effect.
+    let base =
+        attack_after_defense(input.attack * input.sequence, input.defense) * multiplier(samples)?;
     let adjusted = minimum_adjust(base, samples)?;
-    // D=(min(adjusted*skill*affinity*hit_modifier,99999)+extra)*critical*reduction.
-    let capped = (adjusted * input.skill * input.affinity * input.hit_modifier).min(MAX_DAMAGE);
-    finish((capped + input.extra) * input.critical, input.reduction)
+    // Uncapped = MinimumAdjust(B) × Skill × affinity × HIT modifier.
+    Ok(PendingRateHit {
+        uncapped: adjusted * input.skill * input.affinity * input.hit_modifier,
+        extra: input.extra,
+        critical: input.critical,
+        reduction: input.reduction,
+    })
+}
+
+impl PendingRateHit {
+    fn finish(self, doubled: bool) -> Result<f32, Error> {
+        // D = (min(uncapped, 99999) + extra) × X × critical × max(0, 1 - reduction).
+        let multiplier = if doubled { 2.0 } else { 1.0 };
+        let capped = self.uncapped.min(MAX_DAMAGE);
+        finish(
+            ((capped + self.extra) * multiplier) * self.critical,
+            self.reduction,
+        )
+    }
+
+    pub fn resolve_quest(
+        self,
+        double_damage_probability: Option<f32>,
+        random: &mut Random,
+    ) -> Result<f32, Error> {
+        if let Some(probability) = double_damage_probability {
+            crate::rate(probability)?;
+        }
+        let mut next_random = random.clone();
+        let doubled = double_damage_probability.is_some_and(|p| next_random.probability(p));
+        let damage = self.finish(doubled)?;
+        *random = next_random;
+        Ok(damage)
+    }
 }
 
 pub fn fixed(value: f32, increase: f32, numeric_code: u32, reduction: f32) -> Result<f32, Error> {
@@ -120,6 +176,31 @@ pub fn fixed(value: f32, increase: f32, numeric_code: u32, reduction: f32) -> Re
     // Fixed damage bypasses randomness, MinimumAdjust and the RATE cap.
     let increase = if numeric_code == 191 { 1.0 } else { increase };
     finish(value * increase, reduction)
+}
+
+/// Resolves one generated Quest FIXED Skill hit.
+/// The caller supplies the value after Formation and the resolved fixed-damage Ability multiplier.
+pub fn quest_fixed_hit(
+    formation_value: f32,
+    ability_multiplier: f32,
+    double_damage_probability: Option<f32>,
+    reduction: f32,
+    random: &mut Random,
+) -> Result<f32, Error> {
+    validate(&[formation_value, ability_multiplier, reduction])?;
+    if let Some(probability) = double_damage_probability {
+        crate::rate(probability)?;
+    }
+    let mut next_random = random.clone();
+    let doubled = double_damage_probability.is_some_and(|p| next_random.probability(p));
+    // D = ((Formation value × Ability multiplier) × HIT multiplier) × max(0, 1 - reduction).
+    let hit_multiplier = if doubled { 2.0 } else { 1.0 };
+    let result = finish(
+        (formation_value * ability_multiplier) * hit_multiplier,
+        reduction,
+    )?;
+    *random = next_random;
+    Ok(result)
 }
 
 /// Numeric weapon values are deliberately not inferred from CSV attribute names.
@@ -203,13 +284,31 @@ pub fn secondary(
     )
 }
 
-/// Fixed offline Quest poison damage, independent of application probability.
+/// Shared effective ATK/DEF after mode-specific base assembly.
+pub fn effective_stat(base: f32, formation: f32, buff: f32, ko: f32, tactics: f32) -> f32 {
+    // Stat = base × (1 + formation) × (1 + clamp(buff - debuff, -1, 3)) × (1 + KO) × (1 + tactics).
+    let formed = base * (1.0 + formation);
+    let modified = formed * (1.0 + buff.clamp(-1.0, 3.0));
+    let after_ko = modified * (1.0 + ko);
+    (after_ko * (1.0 + tactics)).max(0.0)
+}
+
+/// Fixed poison damage, independent of application probability.
 pub fn poison(max_hp: f32) -> Result<f32, Error> {
+    poison_with_strength(max_hp, POISON_STRENGTH as u32)
+}
+
+pub fn poison_with_strength(max_hp: f32, strength: u32) -> Result<f32, Error> {
     validate(&[max_hp])?;
-    // D=min(HP_max*100/1000,5000), retaining f32 evaluation order.
-    let raw = max_hp * POISON_STRENGTH / 1000.0;
+    let cap = match strength {
+        100 => POISON_CAP,
+        200 => 10_000.0,
+        _ => return Err(Error::InvalidValue("poison strength")),
+    };
+    // D = min(max HP × strength / 1000, cap), retaining f32 evaluation order.
+    let raw = max_hp * strength as f32 / 1000.0;
     nonnegative(raw, "poison damage")?;
-    Ok(raw.min(POISON_CAP))
+    Ok(raw.min(cap))
 }
 
 fn finish(value: f32, reduction: f32) -> Result<f32, Error> {

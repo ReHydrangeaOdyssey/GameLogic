@@ -106,7 +106,10 @@ pub fn update_turn(
             if poison {
                 state.poison_cycle_turns = n;
                 if n.is_multiple_of(3) {
-                    update.poison_damage = crate::battle::damage::poison(character.hp.max_hp)?;
+                    update.poison_damage = crate::battle::damage::poison_with_strength(
+                        character.hp.max_hp,
+                        state.poison_strength_permille,
+                    )?;
                 }
             }
             state.elapsed_turns = state
@@ -121,4 +124,45 @@ pub fn update_turn(
     characters.clone_from_slice(&next);
     *random = rng;
     Ok(updates)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoisonHit {
+    pub damage: f32,
+    pub knocked_out: bool,
+}
+
+/// Resolve a previously queued tick after both management lists have been updated.
+pub fn resolve_poison(
+    character: &mut CharacterBattle,
+    update: &mut TurnUpdate,
+    retired: bool,
+) -> Result<Option<PoisonHit>, Error> {
+    if std::mem::take(&mut update.poison_damage) == 0.0
+        || retired
+        || !crate::battle::status_abnormality::contains(character, Status::Poison)
+    {
+        return Ok(None);
+    }
+    super::nonnegative(character.hp.current_hp, "Quest HP")?;
+    if character.hp.current_hp == 0.0 {
+        return Ok(None);
+    }
+    if character.hp.current_hp > character.hp.max_hp {
+        return Err(Error::InvalidValue("Quest HP"));
+    }
+    // Applied damage = min(current HP, max HP × 0.10, 5000).
+    let strength = character
+        .status_abnormalities
+        .iter()
+        .find(|state| state.status_id == Status::Poison)
+        .ok_or(Error::InvalidValue("Quest poison state"))?
+        .poison_strength_permille;
+    let damage = crate::battle::damage::poison_with_strength(character.hp.max_hp, strength)?
+        .min(character.hp.current_hp);
+    character.hp.current_hp -= damage;
+    Ok(Some(PoisonHit {
+        damage,
+        knocked_out: character.hp.current_hp == 0.0,
+    }))
 }
