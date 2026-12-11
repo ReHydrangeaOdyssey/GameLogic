@@ -28,6 +28,7 @@ fn rounded_defense_coefficient_preserves_minimum_damage_draws() {
     let attack = f32::from_bits(0x43d6_2aaa);
     let defense = 385.0;
     assert_eq!(damage::defense_term(defense).to_bits(), 0x4300_5556);
+    assert_eq!(damage::attack_after_defense(1.0, 3.0).to_bits(), 0xb300_0000);
     let normal = Normal {
         attack,
         defense,
