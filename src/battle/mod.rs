@@ -312,7 +312,11 @@ fn validate_combatants(master: &MasterData, combatants: &[Combatant]) -> Result<
         }
         if ch.uf_skill_state.as_ref().map(|s| s.skill_id)
             != (base.skill2_id != 0).then_some(base.skill2_id)
-            || (ch.skill_state.skill_id == 0 && ch.uf_skill_state.is_none())
+            || (ch.skill_state.skill_id == 0 && ch.skill_state.activation_count != 0)
+            || ch
+                .uf_skill_state
+                .as_ref()
+                .is_some_and(|s| s.skill_id == ch.skill_state.skill_id)
         {
             return Err(Error::InvalidValue("battle Skill slots"));
         }

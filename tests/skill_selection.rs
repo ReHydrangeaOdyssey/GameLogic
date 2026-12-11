@@ -106,3 +106,75 @@ fn unlimited_skill_remains_eligible_after_counter_saturation() {
     );
     assert_eq!(random, before);
 }
+
+#[test]
+fn no_skills_falls_back_to_normal_attacks_and_accepts_only_an_empty_main_selection() {
+    use game_logic::{
+        battle::{Battle, Combatant, Event, Mode},
+        follower::{Loadout, prepare_character, validate_main_skill},
+        formation::{Correction, Position},
+    };
+    let body = CharacterMasterData {
+        id: 1001,
+        hp: 1000,
+        attack: 100,
+        ..Default::default()
+    };
+    let master = MasterData::new(ProcessedMasterData {
+        characters: vec![body.clone()],
+        ..Default::default()
+    })
+    .unwrap();
+    let mut loadout = Loadout {
+        character_id: 1001,
+        followers: [None; 2],
+        main_skill_id: 0,
+        ability_ids: vec![],
+    };
+    let actor = prepare_character(&master, &loadout, 1).unwrap();
+    assert_eq!(actor.skill_state.skill_id, 0);
+    assert_eq!(actor.skill_state.activation_count, 0);
+    assert!(actor.uf_skill_state.is_none());
+    let mut random = Random::new(42);
+    let before = random.clone();
+    assert_eq!(
+        selection::select(&master, &actor, &mut random).unwrap(),
+        None
+    );
+    assert_eq!(random, before);
+    loadout.main_skill_id = 1;
+    assert!(prepare_character(&master, &loadout, 1).is_err());
+    let follower = CharacterMasterData {
+        id: 1002,
+        skill_ids: vec![1],
+        skill1_id: 1,
+        ..Default::default()
+    };
+    assert!(validate_main_skill(&body, [Some(&follower), None], 0).is_err());
+    assert!(validate_main_skill(&body, [Some(&follower), None], 1).is_ok());
+
+    let party = (0..2)
+        .map(|side| Combatant {
+            character: actor.clone(),
+            side,
+            guild_id: 0,
+            position: Position::new(1).unwrap(),
+            formation: Correction::default(),
+        })
+        .collect::<Vec<_>>();
+    for mode in [Mode::Arena, Mode::GuildBattle] {
+        let mut battle = Battle::new(&master, mode, party.clone(), 42, vec![]).unwrap();
+        let turn = battle.step().unwrap().unwrap();
+        assert!(
+            turn.events
+                .iter()
+                .any(|event| matches!(event, Event::Damage { .. }))
+        );
+        assert!(
+            !turn
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Skill { .. }))
+        );
+    }
+}

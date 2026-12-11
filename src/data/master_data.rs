@@ -53,7 +53,7 @@ impl MasterData {
             insert(&mut result.tactics, tactics.id, tactics, "tactics", false)?;
         }
         for character in data.characters {
-            if character.skill_ids.is_empty()
+            if (character.skill1_id != 0 && character.skill1_id == character.skill2_id)
                 || character.skill_ids
                     != [character.skill1_id, character.skill2_id]
                         .into_iter()
