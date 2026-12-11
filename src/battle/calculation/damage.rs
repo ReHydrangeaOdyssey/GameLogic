@@ -100,7 +100,7 @@ pub struct Rate {
     /// Normalized Proto correction, never divide by 1000 again.
     pub skill: f32,
     pub affinity: f32,
-    /// RAMP, DAMAGE_X2 or CSV attribute modifiers applied before the cap.
+    /// Other resolved HIT modifiers applied before the cap.
     pub hit_modifier: f32,
     pub extra: f32,
     pub critical: f32,
@@ -146,10 +146,13 @@ pub fn rate_before_cap(input: Rate, samples: &mut impl Samples) -> Result<Pendin
 
 impl PendingRateHit {
     fn finish(self, doubled: bool) -> Result<f32, Error> {
-        // D = (min(uncapped × X, 99999) + extra) × critical × max(0, 1 - reduction).
+        // D = (min(uncapped, 99999) + extra) × X × critical × max(0, 1 - reduction).
         let multiplier = if doubled { 2.0 } else { 1.0 };
-        let capped = (self.uncapped * multiplier).min(MAX_DAMAGE);
-        finish((capped + self.extra) * self.critical, self.reduction)
+        let capped = self.uncapped.min(MAX_DAMAGE);
+        finish(
+            ((capped + self.extra) * multiplier) * self.critical,
+            self.reduction,
+        )
     }
 
     pub fn resolve_quest(

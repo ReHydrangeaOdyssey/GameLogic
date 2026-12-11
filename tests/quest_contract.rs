@@ -61,13 +61,13 @@ fn quest_skill_hit_uses_confirmed_flags_for_defender_gauge() {
 }
 
 #[test]
-fn quest_rate_hit_keeps_double_damage_before_the_cap_and_extra_after_it() {
+fn quest_rate_hit_doubles_the_capped_damage_and_extra_before_reduction() {
     use game_logic::{
         damage::{Rate, rate_before_cap},
         pseudorandom::Random,
     };
     let input = Rate {
-        attack: 80_000.0,
+        attack: 180_000.0,
         defense: 0.0,
         sequence: 1.0,
         skill: 1.0,
@@ -86,10 +86,10 @@ fn quest_rate_hit_keeps_double_damage_before_the_cap_and_extra_after_it() {
         let damage = pending.resolve_quest(Some(0.5), &mut random).unwrap();
         assert_eq!(random.state(), expected.state());
         if doubled {
-            assert_eq!(damage, 50_061.0);
+            assert_eq!(damage, 100_122.0);
             saw_double = true;
         } else {
-            assert!(damage < 50_061.0);
+            assert_eq!(damage, 50_061.0);
         }
     }
     assert!(saw_double);
