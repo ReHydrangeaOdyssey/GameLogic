@@ -56,6 +56,11 @@ const ALLOWED: &[(AbilityEffectID, AbilityConditionID, AbilityTarget)] = &[
         AbilityTarget::SelfTarget,
     ),
     (
+        AbilityEffectID::Counter,
+        AbilityConditionID::Incapacitated,
+        AbilityTarget::SelfTarget,
+    ),
+    (
         AbilityEffectID::CounterDisable,
         AbilityConditionID::NormalAttack,
         AbilityTarget::None,

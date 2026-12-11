@@ -83,10 +83,14 @@ impl Battle<'_> {
             {
                 continue;
             }
-            if self.roll(i, slot) {
-                self.mark(i, slot);
-                self.apply_ability(i, slot);
-            }
+            self.evaluate_slot(i, slot);
+        }
+    }
+
+    fn evaluate_slot(&mut self, i: usize, slot: usize) {
+        if self.roll(i, slot) {
+            self.mark(i, slot);
+            self.apply_ability(i, slot);
         }
     }
 
@@ -216,11 +220,63 @@ impl Battle<'_> {
     }
 
     pub(super) fn incapacitated(&mut self, i: usize) {
-        if !self.alive(i) && !self.death_processed[i] {
-            self.death_processed[i] = true;
-            self.ally_incapacitated(i);
-            self.evaluate_character(i, AbilityConditionID::Incapacitated, None);
+        if self.begin_incapacitated(i) {
+            for slot in 0..self.combatants[i].character.ability_states.len() {
+                if self.is_incapacitated_ability(i, slot)
+                    && self.ability(i, slot).effect_id != AbilityEffectID::Counter
+                {
+                    self.evaluate_slot(i, slot);
+                }
+            }
         }
+    }
+
+    pub(super) fn resolve_incapacitated(
+        &mut self,
+        i: usize,
+        normal_attacker: Option<usize>,
+    ) -> Result<(), crate::Error> {
+        let Some(attacker) = normal_attacker else {
+            self.incapacitated(i);
+            return Ok(());
+        };
+        if !self.begin_incapacitated(i) {
+            return Ok(());
+        }
+        let mut eligible = self.alive(attacker)
+            && !self.counter_used
+            && !self.skill_reaction_used_effects[i].contains(&AbilityEffectID::Counter)
+            && !status_abnormality::contains(
+                &self.combatants[i].character,
+                StatusAbnormalityID::Coma,
+            );
+        for slot in 0..self.combatants[i].character.ability_states.len() {
+            if !self.is_incapacitated_ability(i, slot) {
+                continue;
+            }
+            if self.ability(i, slot).effect_id == AbilityEffectID::Counter {
+                if eligible && self.eligible(i, slot) {
+                    eligible = false;
+                    self.apply_counter(attacker, i, slot)?;
+                }
+            } else {
+                self.evaluate_slot(i, slot);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_incapacitated_ability(&self, i: usize, slot: usize) -> bool {
+        self.ability(i, slot).activation_condition.condition_id == AbilityConditionID::Incapacitated
+    }
+
+    fn begin_incapacitated(&mut self, i: usize) -> bool {
+        if self.alive(i) || self.death_processed[i] {
+            return false;
+        }
+        self.death_processed[i] = true;
+        self.ally_incapacitated(i);
+        true
     }
 
     fn ally_incapacitated(&mut self, fallen: usize) {

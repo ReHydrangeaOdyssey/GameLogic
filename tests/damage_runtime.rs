@@ -321,3 +321,106 @@ fn arena_and_guild_fixed_skills_use_the_explicit_ability_flag() {
         )));
     }
 }
+
+#[test]
+fn online_knockout_counter_uses_only_the_direct_normal_knockout_boundary() {
+    use game_logic::battle::Event;
+
+    for (skill_rate, expected_counter) in [(0.0, true), (1.0, false)] {
+        let master = MasterData::new(ProcessedMasterData {
+            characters: vec![CharacterMasterData {
+                id: 1001,
+                skill_ids: vec![1],
+                skill1_id: 1,
+                ability_ids: vec![2],
+                ..Default::default()
+            }],
+            skills: vec![SkillMasterData {
+                id: 1,
+                effect_id: SkillEffectID::Attack,
+                activation_rate: skill_rate,
+                correction_value: 1.0,
+                target_range: SkillTargetRange::Single,
+                max_activation_count: u32::MAX,
+                ..Default::default()
+            }],
+            abilities: vec![AbilityMasterData {
+                id: 2,
+                allowed_attributes: vec![CharacterAttribute::Slash],
+                activation_rate: 0.625,
+                max_activation_count: u32::MAX,
+                effect_id: AbilityEffectID::Counter,
+                target: AbilityTarget::SelfTarget,
+                activation_condition: AbilityActivationConditionData {
+                    condition_id: AbilityConditionID::Incapacitated,
+                    ..Default::default()
+                },
+                effect_data: Some(AbilityMasterDataEffectData::NoParameter(Default::default())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let party = |equipped| {
+            (0..2)
+                .map(|side| Combatant {
+                    character: CharacterBattle {
+                        id: 1001,
+                        owner_player_id: u64::from(side),
+                        hp: HitPoints {
+                            max_hp: 10.0,
+                            current_hp: 10.0,
+                        },
+                        attack: 1000.0,
+                        skill_state: SkillBattleState {
+                            skill_id: 1,
+                            ..Default::default()
+                        },
+                        ability_states: if side == 1 && equipped {
+                            vec![AbilityBattleState {
+                                ability_id: 2,
+                                ..Default::default()
+                            }]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    },
+                    side,
+                    guild_id: 0,
+                    position: Position::new(1).unwrap(),
+                    formation: Correction::default(),
+                })
+                .collect()
+        };
+        for mode in [Mode::Arena, Mode::GuildBattle] {
+            let mut observed_counter = false;
+            for seed in 0..20 {
+                let mut equipped = Battle::new(&master, mode, party(true), seed, vec![]).unwrap();
+                let mut baseline = Battle::new(&master, mode, party(false), seed, vec![]).unwrap();
+                let turn = equipped.step().unwrap().unwrap();
+                let reference = baseline.step().unwrap().unwrap();
+                if turn.events.contains(&Event::Ability {
+                    actor: 1,
+                    ability_id: 2,
+                }) {
+                    observed_counter = true;
+                    assert_eq!(equipped.combatants()[0].character.hp.current_hp, 0.0);
+                    assert_eq!(equipped.combatants()[1].character.hp.current_hp, 0.0);
+                    assert!(turn.events.iter().any(|event| matches!(
+                        event,
+                        Event::Damage {
+                            actor: 1,
+                            target: 0,
+                            ..
+                        }
+                    )));
+                } else if !expected_counter {
+                    assert_eq!(turn, reference);
+                    assert_eq!(equipped.random_state(), baseline.random_state());
+                }
+            }
+            assert_eq!(observed_counter, expected_counter);
+        }
+    }
+}

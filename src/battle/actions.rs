@@ -230,7 +230,12 @@ impl Battle<'_> {
         if self.erase(recipient) {
             damage = 0.0;
         }
+        let previous_hp = self.combatants[recipient].character.hp.current_hp;
         self.apply_damage(actor, recipient, damage);
+        let direct_knockout = context.cover.is_none()
+            && previous_hp.is_finite()
+            && previous_hp > 0.0
+            && self.combatants[recipient].character.hp.current_hp == 0.0;
         let pursuit =
             self.choose_effect(actor, AbilityEffectID::Pursuit, true, |_, i, _| i != actor);
         if let Some((i, _)) = pursuit {
@@ -239,7 +244,7 @@ impl Battle<'_> {
             self.counter(actor, target)?;
         }
         if context.cover.is_none() {
-            self.incapacitated(target);
+            self.resolve_incapacitated(target, direct_knockout.then_some(actor))?;
         }
         Ok(())
     }
@@ -264,8 +269,25 @@ impl Battle<'_> {
         if self.counter_used || !self.reaction_available(target, AbilityEffectID::Counter) {
             return Ok(());
         }
-        if let Some(slot) = self.slot(target, AbilityEffectID::Counter)
-            && self.roll(target, slot)
+        if let Some(slot) =
+            (0..self.combatants[target].character.ability_states.len()).find(|&slot| {
+                let ability = self.ability(target, slot);
+                ability.effect_id == AbilityEffectID::Counter
+                    && ability.activation_condition.condition_id == AbilityConditionID::Attacked
+            })
+        {
+            self.apply_counter(actor, target, slot)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_counter(
+        &mut self,
+        actor: usize,
+        target: usize,
+        slot: usize,
+    ) -> Result<(), crate::Error> {
+        if self.roll(target, slot)
             && self
                 .activate_effect(actor, AbilityEffectID::CounterDisable)
                 .is_none()
