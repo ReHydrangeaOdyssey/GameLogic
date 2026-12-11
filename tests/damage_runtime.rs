@@ -70,7 +70,7 @@ fn resolved_damage_advances_identical_battles_deterministically() {
 }
 
 #[test]
-fn poison_ticks_on_third_turn_and_reapplication_preserves_cycle() {
+fn poison_reapplication_restarts_the_cycle_and_replaces_strength() {
     let mut character = CharacterBattle {
         hp: HitPoints {
             max_hp: 2000.0,
@@ -93,13 +93,25 @@ fn poison_ticks_on_third_turn_and_reapplication_preserves_cycle() {
             Ok(false)
         );
     }
-    status_abnormality::apply(&mut character, StatusAbnormalityID::Poison);
     assert_eq!(character.status_abnormalities[0].poison_cycle_turns, 2);
+    status_abnormality::apply_with_poison(&mut character, StatusAbnormalityID::Poison, true);
+    assert_eq!(character.status_abnormalities[0].elapsed_turns, 1);
     assert_eq!(
-        status_abnormality::end_turn(&mut character, &mut random),
-        Ok(false)
+        character.status_abnormalities[0].poison_strength_permille,
+        200
     );
-    assert_eq!(character.hp.current_hp, 400.5);
+    for _ in 0..3 {
+        assert_eq!(
+            status_abnormality::end_turn(&mut character, &mut random),
+            Ok(false)
+        );
+    }
+    assert_eq!(character.hp.current_hp, 200.5);
     assert_eq!(character.status_abnormalities[0].poison_cycle_turns, 0);
+    status_abnormality::apply(&mut character, StatusAbnormalityID::Poison);
+    assert_eq!(
+        character.status_abnormalities[0].poison_strength_permille,
+        100
+    );
     assert_eq!(random.state(), 42);
 }
