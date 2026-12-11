@@ -117,12 +117,15 @@ pub fn validate_main_skill(
     skill_id: u32,
 ) -> Result<(), Error> {
     party_status(body, followers)?;
-    if body.skill_ids.contains(&skill_id)
-        || followers
-            .into_iter()
-            .flatten()
-            .any(|f| f.skill_ids.contains(&skill_id))
-    {
+    let mut candidates = std::iter::once(body)
+        .chain(followers.into_iter().flatten())
+        .flat_map(|character| character.skill_ids.iter().copied());
+    let allowed = if skill_id == 0 {
+        candidates.next().is_none()
+    } else {
+        candidates.any(|id| id == skill_id)
+    };
+    if allowed {
         Ok(())
     } else {
         Err(Error::InvalidEquipment)
