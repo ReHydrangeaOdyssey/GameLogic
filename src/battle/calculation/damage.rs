@@ -57,6 +57,11 @@ pub fn defense_term(defense: f32) -> f32 {
     defense * DEF_COEFFICIENT
 }
 
+pub fn attack_after_defense(attack: f32, defense: f32) -> f32 {
+    // ATK − DEF × the binary32 coefficient is rounded once.
+    (-DEF_COEFFICIENT).mul_add(defense, attack)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Normal {
     pub attack: f32,
@@ -79,7 +84,8 @@ pub fn normal(input: Normal, samples: &mut impl Samples) -> Result<f32, Error> {
     ])?;
     validate(&input.multipliers)?;
     // B=(ATK-F)*R+H; M=C*attach*attack*critical*type_up*type_down.
-    let base = (input.attack - defense_term(input.defense)) * multiplier(samples)? + input.hp_bonus;
+    let base =
+        attack_after_defense(input.attack, input.defense) * multiplier(samples)? + input.hp_bonus;
     let modifiers = input.multipliers.into_iter().fold(1.0, |m, v| m * v);
     // D=min(MinimumAdjust(B*M)*tray,99999)*max(0,1-reduction).
     let adjusted = minimum_adjust(base * modifiers, samples)?;
@@ -126,7 +132,8 @@ pub fn rate_before_cap(input: Rate, samples: &mut impl Samples) -> Result<Pendin
         input.reduction,
     ])?;
     // B=(ATK*sequence-F)*R; defense=0 for an explicitly resolved ignore effect.
-    let base = (input.attack * input.sequence - defense_term(input.defense)) * multiplier(samples)?;
+    let base =
+        attack_after_defense(input.attack * input.sequence, input.defense) * multiplier(samples)?;
     let adjusted = minimum_adjust(base, samples)?;
     // Uncapped = MinimumAdjust(B) × Skill × affinity × HIT modifier.
     Ok(PendingRateHit {

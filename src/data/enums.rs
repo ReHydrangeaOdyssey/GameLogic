@@ -9,6 +9,8 @@ pub enum SkillEffectID {
     StatusAbnormality = 2,
     Heal = 3,
     Attack = 4,
+    /// Internal marker for a string-code effect without a wire SkillEffectID.
+    Special,
 }
 impl TryFrom<u32> for SkillEffectID {
     type Error = Error;

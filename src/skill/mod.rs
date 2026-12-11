@@ -85,6 +85,7 @@ pub fn validate(skill: &SkillMasterData) -> Result<(), Error> {
         (Some(D::Heal(v)), E::Heal) => crate::rate(v.heal_rate).is_ok(),
         (Some(D::RandomAttack(v)), E::Attack) => skill.target_range == R::Random && v.hit_count > 0,
         (None, E::Attack) => skill.target_range != R::Random,
+        (None, E::Special) => skill.target_range == R::Single,
         _ => false,
     };
     let max = if matches!(skill.effect_id, E::Buff | E::Debuff) {
@@ -92,7 +93,10 @@ pub fn validate(skill: &SkillMasterData) -> Result<(), Error> {
     } else {
         u32::MAX
     };
-    if !valid_data || skill.max_activation_count != max {
+    let valid_count = skill.max_activation_count == max
+        || (skill.effect_id == E::Special
+            && skill.max_activation_count == BUFF_DEBUFF_ACTIVATION_LIMIT);
+    if !valid_data || !valid_count {
         return Err(Error::InvalidValue("skill effect data"));
     }
     if attack

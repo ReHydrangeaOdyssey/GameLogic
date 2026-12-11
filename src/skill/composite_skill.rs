@@ -18,6 +18,23 @@ impl CompositeSkill {
             return Err(Error::InvalidValue("skill probability level"));
         }
         let main = &self.main_effect.effect;
+        if self.main_effect.code == "V_LINE_3"
+            && (main.effect_id != SkillEffectID::Attack
+                || main.damage_value_type != SkillDamageValueType::Rate
+                || main.target_range != SkillTargetRange::VerticalColumn)
+        {
+            return Err(Error::InvalidValue("invalid V_LINE_3 Skill component"));
+        }
+        if self.main_effect.code.ends_with("_RAMP")
+            || self
+                .sub_effects
+                .iter()
+                .any(|effect| effect.code == "ENEMY_POISON_DAMAGE")
+        {
+            return Err(Error::InvalidValue(
+                "blocked_spec: unresolved Skill calculation",
+            ));
+        }
         let double_effects = self
             .sub_effects
             .iter()
@@ -36,16 +53,20 @@ impl CompositeSkill {
             if component.code == "DAMAGE_X2" {
                 if component.random_hit_range.is_some()
                     || self.probability_level.is_none_or(|level| level == 0)
-                    || component.level.is_some_and(|level| level > 7)
+                    || component.level.is_some_and(|level| level > 8)
                 {
                     return Err(Error::InvalidValue("Skill DAMAGE_X2 data"));
                 }
                 continue;
             }
+            if component.effect.effect_id == SkillEffectID::Special {
+                self.validate_special(component)?;
+                continue;
+            }
             let maximum = if component.code == "FRIEND_ONE_REVIVE" {
-                3
+                4
             } else {
-                7
+                8
             };
             if component.level.is_some_and(|level| level > maximum) {
                 return Err(Error::InvalidValue("skill effect level"));
@@ -65,6 +86,7 @@ impl CompositeSkill {
                 (Some(SkillMasterDataEffectData::RandomAttack(data)), Some((minimum, maximum))) => {
                     if minimum == 0
                         || minimum > maximum
+                        || maximum > 7
                         || data.hit_count != minimum
                         || maximum
                             .checked_sub(minimum)
@@ -79,5 +101,48 @@ impl CompositeSkill {
             }
         }
         Ok(())
+    }
+
+    fn validate_special(&self, component: &SkillEffectComponent) -> Result<(), Error> {
+        let main = std::ptr::eq(component, &self.main_effect);
+        let code = component.code.as_str();
+        let limit = if code == "SELF_BUFF_NORMAL_ATTACK_DAMAGE" {
+            1
+        } else {
+            u32::MAX
+        };
+        if component.random_hit_range.is_some()
+            || component.level.is_some_and(|level| level > 8)
+            || component.effect.max_activation_count != limit
+        {
+            return Err(Error::InvalidValue("invalid special Skill component"));
+        }
+        let valid = match code {
+            "SELF_BUFF_NORMAL_ATTACK_DAMAGE" | "SELF_BUFF_MAX_HP" => {
+                main && component.level.is_some_and(|level| level > 0)
+            }
+            "SELF_IMMUNE_ENEMY_STATUS_SKILL" | "SELF_NULLIFY_RECEIVED_DAMAGE" => main,
+            "IGNORE_ENEMY_DEF" => {
+                !main
+                    && self.main_effect.effect.effect_id == SkillEffectID::Attack
+                    && self.main_effect.effect.damage_value_type == SkillDamageValueType::Rate
+            }
+            "ENEMY_RANDOM_STATUS_INFLICT" => {
+                !main
+                    && self.probability_level.is_some()
+                    && self.main_effect.effect.effect_id == SkillEffectID::Attack
+            }
+            "ENEMY_STATUS_INFLICT" => {
+                !main && self.main_effect.effect.effect_id == SkillEffectID::Attack
+            }
+            "SELF_DAMAGE" => !main,
+            _ => false,
+        };
+        if !valid || (main && component.effect.target_side != SkillTargetSide::SelfTarget) {
+            return Err(Error::InvalidValue(
+                "invalid special Skill code or placement",
+            ));
+        }
+        skill::validate(&component.effect)
     }
 }

@@ -1,6 +1,30 @@
 use super::{Battle, Event, damage};
 use crate::{ability, model::*, skill, status_abnormality};
 
+#[derive(Clone, Copy, Default)]
+struct HitModifiers {
+    double: Option<f32>,
+    ignores_defense: bool,
+    affinity: Option<(CharacterAttribute, CharacterAttribute)>,
+    repeat_column: bool,
+}
+
+fn affinity(code: &str) -> Option<(CharacterAttribute, CharacterAttribute)> {
+    fn weapon(value: &str) -> Option<CharacterAttribute> {
+        use CharacterAttribute::*;
+        match value {
+            "SLASH" => Some(Slash),
+            "PIERCE" => Some(Pierce),
+            "STRIKE" => Some(Strike),
+            "RANGED" => Some(Ranged),
+            _ => None,
+        }
+    }
+    let (_, pair) = code.split_once("_ADV_")?;
+    let (advantage, disadvantage) = pair.split_once("_DIS_")?;
+    Some((weapon(advantage)?, weapon(disadvantage)?))
+}
+
 impl Battle<'_> {
     pub(super) fn skill_action(
         &mut self,
@@ -19,6 +43,16 @@ impl Battle<'_> {
                         .expect("validated Skill probability level") as f32
                         * 0.1
                 });
+            let modifiers = HitModifiers {
+                double: double_probability,
+                ignores_defense: composite
+                    .sub_effects
+                    .iter()
+                    .any(|effect| effect.code == "IGNORE_ENEMY_DEF"),
+                affinity: affinity(&composite.main_effect.code),
+                repeat_column: composite.main_effect.code == "V_LINE_3",
+            };
+            let mut confirmed_hits = Vec::new();
             for (index, mut component) in std::iter::once(composite.main_effect)
                 .chain(composite.sub_effects)
                 .enumerate()
@@ -26,26 +60,51 @@ impl Battle<'_> {
                 if component.code == "DAMAGE_X2" {
                     continue;
                 }
+                if component.effect.effect_id == SkillEffectID::Special {
+                    match component.code.as_str() {
+                        "ENEMY_RANDOM_STATUS_INFLICT" => {
+                            const PROBABILITIES: [f32; 6] = [0.20, 0.20, 0.40, 0.60, 0.80, 0.99];
+                            let level = composite
+                                .probability_level
+                                .expect("validated HIT status probability");
+                            self.hit_status(
+                                actor,
+                                &confirmed_hits,
+                                Some(PROBABILITIES[level as usize]),
+                            );
+                        }
+                        "ENEMY_STATUS_INFLICT" => self.hit_status(actor, &confirmed_hits, None),
+                        "IGNORE_ENEMY_DEF" => {}
+                        code => self.apply_special_skill(
+                            actor,
+                            code,
+                            component.effect.correction_value,
+                        )?,
+                    }
+                    continue;
+                }
                 if let Some((minimum, maximum)) = component.random_hit_range {
-                    // Uniform inclusive hit count = minimum + random(maximum - minimum + 1).
-                    let count = if minimum == maximum {
-                        minimum
-                    } else {
-                        minimum + self.random.next_bounded(maximum - minimum + 1)
-                    };
+                    let count = weighted_hit_count(minimum, maximum, &mut self.random);
                     component.effect.effect_data = Some(SkillMasterDataEffectData::RandomAttack(
                         SkillRandomAttackData { hit_count: count },
                     ));
                 }
-                self.skill_component(
+                let hits = self.skill_component(
                     actor,
                     &component.effect,
                     Some(&component.code),
-                    if index == 0 { double_probability } else { None },
+                    if index == 0 {
+                        modifiers
+                    } else {
+                        HitModifiers::default()
+                    },
                 )?;
+                if index == 0 {
+                    confirmed_hits = hits;
+                }
             }
         } else {
-            self.skill_component(actor, skill, None, None)?;
+            self.skill_component(actor, skill, None, HitModifiers::default())?;
         }
         Ok(())
     }
@@ -55,13 +114,13 @@ impl Battle<'_> {
         actor: usize,
         skill: &SkillMasterData,
         code: Option<&str>,
-        double_probability: Option<f32>,
-    ) -> Result<(), crate::Error> {
+        modifiers: HitModifiers,
+    ) -> Result<Vec<usize>, crate::Error> {
         let side = self.combatants[actor].side;
         let revival = matches!(&skill.effect_data, Some(SkillMasterDataEffectData::Heal(v)) if v.can_heal_incapacitated);
         if matches!(&skill.effect_data, Some(SkillMasterDataEffectData::Heal(v)) if revival && v.heal_rate <= 0.0)
         {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let candidates: Vec<_> = self
             .combatants
@@ -95,7 +154,7 @@ impl Battle<'_> {
             )
         };
         if targets.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let fixed = if self.master.fixed_damage_ability(skill)? {
             self.activate_effect(actor, AbilityEffectID::FixedDamageIncrease)
@@ -104,17 +163,25 @@ impl Battle<'_> {
         } else {
             1.0
         };
+        let mut confirmed_hits = Vec::new();
         if let Some(SkillMasterDataEffectData::RandomAttack(data)) = &skill.effect_data {
             for _ in 0..data.hit_count {
                 let target = targets[self.random.next_bounded(targets.len() as u32) as usize];
-                self.skill_hit(actor, target, skill, fixed, double_probability)?;
+                if self.skill_hit(actor, target, skill, fixed, modifiers)? {
+                    confirmed_hits.push(target);
+                }
             }
         } else {
-            for target in targets {
-                self.skill_hit(actor, target, skill, fixed, double_probability)?;
+            let repeats = if modifiers.repeat_column { 3 } else { 1 };
+            for _ in 0..repeats {
+                for &target in &targets {
+                    if self.skill_hit(actor, target, skill, fixed, modifiers)? {
+                        confirmed_hits.push(target);
+                    }
+                }
             }
         }
-        Ok(())
+        Ok(confirmed_hits)
     }
 
     fn skill_hit(
@@ -123,40 +190,56 @@ impl Battle<'_> {
         target: usize,
         skill: &SkillMasterData,
         fixed: f32,
-        double_probability: Option<f32>,
-    ) -> Result<(), crate::Error> {
+        modifiers: HitModifiers,
+    ) -> Result<bool, crate::Error> {
         use SkillMasterDataEffectData as D;
         if skill.effect_id == SkillEffectID::Attack {
-            if !self.alive(target) {
-                return Ok(());
+            if !self.alive(target) && !modifiers.repeat_column {
+                return Ok(false);
             }
             let damage = match skill.damage_value_type {
                 SkillDamageValueType::Fixed => damage::quest_fixed_hit(
                     skill.correction_value,
                     fixed,
-                    double_probability,
+                    modifiers.double,
                     0.0,
                     &mut self.random,
                 )?,
                 SkillDamageValueType::Rate => {
                     let input = damage::Rate {
                         attack: self.stat(actor, true),
-                        defense: self.stat(target, false),
+                        defense: if modifiers.ignores_defense {
+                            0.0
+                        } else {
+                            self.stat(target, false)
+                        },
                         sequence: 1.0,
                         skill: skill.correction_value,
-                        affinity: 1.0,
+                        affinity: match modifiers.affinity {
+                            Some((advantage, _))
+                                if self.combatants[target].character.attribute == advantage =>
+                            {
+                                1.5
+                            }
+                            Some((_, disadvantage))
+                                if self.combatants[target].character.attribute == disadvantage =>
+                            {
+                                0.7
+                            }
+                            _ => 1.0,
+                        },
                         hit_modifier: 1.0,
                         extra: 0.0,
                         critical: 1.0,
                         reduction: 0.0,
                     };
                     damage::rate_before_cap(input, &mut self.random)?
-                        .resolve_quest(double_probability, &mut self.random)?
+                        .resolve_quest(modifiers.double, &mut self.random)?
                 }
             };
             self.apply_damage(actor, target, damage);
             self.incapacitated(target);
-            return Ok(());
+            return Ok(true);
         }
         match &skill.effect_data {
             Some(D::StatCorrection(v)) => {
@@ -195,7 +278,7 @@ impl Battle<'_> {
                 // Skill recovery = target maximum HP * heal rate.
                 let amount = if v.can_heal_incapacitated {
                     if !super::healing::revive(hp, v.heal_rate)? {
-                        return Ok(());
+                        return Ok(false);
                     }
                     hp.current_hp
                 } else {
@@ -218,6 +301,24 @@ impl Battle<'_> {
             }
             _ => {}
         }
-        Ok(())
+        Ok(false)
     }
+}
+
+fn weighted_hit_count(min: u32, max: u32, random: &mut crate::pseudorandom::Random) -> u32 {
+    if min == max {
+        return min;
+    }
+    let mut candidates = Vec::new();
+    for (layer, low) in (min..=min + (max - min) / 2).enumerate() {
+        let high = max - layer as u32;
+        // Each layer contributes (layer + 1)² alternating copies of its endpoints.
+        for _ in 0..(layer + 1).pow(2) {
+            candidates.push(low);
+            if high != low {
+                candidates.push(high);
+            }
+        }
+    }
+    candidates[random.next_bounded(candidates.len() as u32) as usize]
 }

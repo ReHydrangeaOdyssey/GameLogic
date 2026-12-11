@@ -46,7 +46,7 @@ impl NextAttackBuffs {
         level: u8,
         formation_power: f32,
     ) -> Result<bool, Error> {
-        if !(1..=7).contains(&level) || !(-0.5..=0.5).contains(&formation_power) {
+        if !(1..=8).contains(&level) || !(-0.5..=0.5).contains(&formation_power) {
             return Err(Error::InvalidValue("Quest next-attack Skill magnitude"));
         }
         if !self.can_apply(actor, skill_id) {

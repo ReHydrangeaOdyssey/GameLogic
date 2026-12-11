@@ -1,4 +1,5 @@
 mod calculation;
+mod special_skills;
 pub use calculation::{damage, healing, status_abnormality};
 pub const ATTACKING_SIDE: u8 = 0;
 pub const DEFENDING_SIDE: u8 = 1;
@@ -93,6 +94,7 @@ pub struct Battle<'a> {
     pub(super) counter_used: bool,
     pub(super) skill_reaction_used_effects: Vec<std::collections::BTreeSet<AbilityEffectID>>,
     pub(super) death_processed: Vec<bool>,
+    special_skills: Vec<special_skills::SpecialSkills>,
 }
 
 impl<'a> Battle<'a> {
@@ -118,6 +120,10 @@ impl<'a> Battle<'a> {
             }
         }
         let count = combatants.len();
+        let special_skills = combatants
+            .iter()
+            .map(|actor| special_skills::SpecialSkills::new(actor.character.hp.max_hp))
+            .collect();
         let mut battle = Self {
             master,
             mode,
@@ -132,6 +138,7 @@ impl<'a> Battle<'a> {
             counter_used: false,
             skill_reaction_used_effects: vec![Default::default(); count],
             death_processed: vec![false; count],
+            special_skills,
         };
         for c in &mut battle.combatants {
             c.character.skill_state.activation_count = 0;
@@ -276,6 +283,9 @@ impl<'a> Battle<'a> {
             // Poison deaths do not activate incapacitation abilities.
             if !self.alive(i) {
                 self.death_processed[i] = true;
+                self.clear_special_skills(i);
+            } else {
+                self.tick_special_skills(i);
             }
         }
         Ok(())

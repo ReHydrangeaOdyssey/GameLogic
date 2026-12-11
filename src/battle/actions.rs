@@ -224,7 +224,7 @@ impl Battle<'_> {
         let mut damage = skill::normal_damage(
             self.stat(actor, true),
             defense,
-            context.damage_multiplier,
+            context.damage_multiplier * self.special_skills[actor].attack_multiplier(),
             &mut self.random,
         )?;
         if self.erase(recipient) {
@@ -339,6 +339,9 @@ impl Battle<'_> {
     }
 
     pub(super) fn add_status(&mut self, actor: usize, target: usize, status: StatusAbnormalityID) {
+        if self.special_skills[target].status_immune() {
+            return;
+        }
         status_abnormality::apply(&mut self.combatants[target].character, status);
         self.events.push(Event::Status {
             actor,

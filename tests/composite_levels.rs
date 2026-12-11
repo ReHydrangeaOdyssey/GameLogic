@@ -25,7 +25,7 @@ fn attack(level: Option<u32>) -> CompositeSkill {
 
 #[test]
 fn required_effect_levels_are_one_based() {
-    for level in [None, Some(0), Some(8)] {
+    for level in [None, Some(0), Some(9)] {
         assert!(attack(level).validate().is_err());
     }
     for level in [1, 7] {

@@ -275,6 +275,7 @@ impl Battle<'_> {
             return false;
         }
         self.death_processed[i] = true;
+        self.clear_special_skills(i);
         self.ally_incapacitated(i);
         true
     }
@@ -302,6 +303,7 @@ impl Battle<'_> {
     }
 
     pub(super) fn apply_damage(&mut self, actor: usize, target: usize, damage: f32) {
+        let damage = self.special_skills[target].hit_damage(damage);
         let hp = self.combatants[target].character.hp.current_hp;
         let survives = hp > 0.0
             && damage >= hp
