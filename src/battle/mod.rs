@@ -372,6 +372,11 @@ fn validate_combatants(master: &MasterData, combatants: &[Combatant]) -> Result<
         if ch.status_abnormalities.iter().any(|s| {
             s.elapsed_turns < status_abnormality::FIRST_ELAPSED_TURN
                 || s.poison_cycle_turns >= status_abnormality::POISON_INTERVAL_TURNS
+                || if s.status_id == StatusAbnormalityID::Poison {
+                    !matches!(s.poison_strength_permille, 100 | 200)
+                } else {
+                    s.poison_strength_permille != 0 || s.poison_cycle_turns != 0
+                }
                 || !ids.insert(s.status_id)
         }) {
             return Err(Error::InvalidValue("status state"));

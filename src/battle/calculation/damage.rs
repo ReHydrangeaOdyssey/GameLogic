@@ -292,11 +292,20 @@ pub fn effective_stat(base: f32, formation: f32, buff: f32, ko: f32, tactics: f3
 
 /// Fixed poison damage, independent of application probability.
 pub fn poison(max_hp: f32) -> Result<f32, Error> {
+    poison_with_strength(max_hp, POISON_STRENGTH as u32)
+}
+
+pub fn poison_with_strength(max_hp: f32, strength: u32) -> Result<f32, Error> {
     validate(&[max_hp])?;
-    // D=min(HP_max*100/1000,5000), retaining f32 evaluation order.
-    let raw = max_hp * POISON_STRENGTH / 1000.0;
+    let cap = match strength {
+        100 => POISON_CAP,
+        200 => 10_000.0,
+        _ => return Err(Error::InvalidValue("poison strength")),
+    };
+    // D = min(max HP × strength / 1000, cap), retaining f32 evaluation order.
+    let raw = max_hp * strength as f32 / 1000.0;
     nonnegative(raw, "poison damage")?;
-    Ok(raw.min(POISON_CAP))
+    Ok(raw.min(cap))
 }
 
 fn finish(value: f32, reduction: f32) -> Result<f32, Error> {

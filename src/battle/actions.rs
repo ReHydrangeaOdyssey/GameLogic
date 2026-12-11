@@ -339,10 +339,24 @@ impl Battle<'_> {
     }
 
     pub(super) fn add_status(&mut self, actor: usize, target: usize, status: StatusAbnormalityID) {
+        self.add_skill_status(actor, target, status, false);
+    }
+
+    pub(super) fn add_skill_status(
+        &mut self,
+        actor: usize,
+        target: usize,
+        status: StatusAbnormalityID,
+        enhanced_poison: bool,
+    ) {
         if self.special_skills[target].status_immune() {
             return;
         }
-        status_abnormality::apply(&mut self.combatants[target].character, status);
+        status_abnormality::apply_with_poison(
+            &mut self.combatants[target].character,
+            status,
+            enhanced_poison,
+        );
         self.events.push(Event::Status {
             actor,
             target,

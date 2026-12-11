@@ -15,18 +15,33 @@ pub fn contains(character: &CharacterBattle, status: StatusAbnormalityID) -> boo
 }
 
 pub fn apply(character: &mut CharacterBattle, status: StatusAbnormalityID) {
+    apply_with_poison(character, status, false);
+}
+
+pub fn apply_with_poison(
+    character: &mut CharacterBattle,
+    status: StatusAbnormalityID,
+    enhanced: bool,
+) {
+    let poison_strength_permille = if status == StatusAbnormalityID::Poison {
+        if enhanced { 200 } else { 100 }
+    } else {
+        0
+    };
+    let replacement = StatusAbnormalityState {
+        status_id: status,
+        elapsed_turns: FIRST_ELAPSED_TURN,
+        poison_cycle_turns: 0,
+        poison_strength_permille,
+    };
     if let Some(state) = character
         .status_abnormalities
         .iter_mut()
         .find(|s| s.status_id == status)
     {
-        state.elapsed_turns = FIRST_ELAPSED_TURN;
+        *state = replacement;
     } else {
-        character.status_abnormalities.push(StatusAbnormalityState {
-            status_id: status,
-            elapsed_turns: FIRST_ELAPSED_TURN,
-            poison_cycle_turns: 0,
-        });
+        character.status_abnormalities.push(replacement);
         character.status_abnormalities.sort_by_key(|s| s.status_id);
     }
 }
@@ -37,12 +52,15 @@ pub fn end_turn(
     character: &mut CharacterBattle,
     random: &mut Random,
 ) -> Result<bool, crate::Error> {
-    let poison_due = character.status_abnormalities.iter().any(|state| {
+    let poison_due = character.status_abnormalities.iter().find(|state| {
         state.status_id == StatusAbnormalityID::Poison
             && state.poison_cycle_turns >= POISON_INTERVAL_TURNS - 1
     });
-    if poison_due {
-        let damage = super::damage::poison(character.hp.max_hp)?;
+    if let Some(state) = poison_due {
+        let damage = super::damage::poison_with_strength(
+            character.hp.max_hp,
+            state.poison_strength_permille,
+        )?;
         character.hp.damage(damage);
     }
     let mut woke = false;

@@ -7,6 +7,9 @@ struct HitModifiers {
     ignores_defense: bool,
     affinity: Option<(CharacterAttribute, CharacterAttribute)>,
     repeat_column: bool,
+    ramp: bool,
+    sequence: f32,
+    enhanced_poison: bool,
 }
 
 fn affinity(code: &str) -> Option<(CharacterAttribute, CharacterAttribute)> {
@@ -51,6 +54,12 @@ impl Battle<'_> {
                     .any(|effect| effect.code == "IGNORE_ENEMY_DEF"),
                 affinity: affinity(&composite.main_effect.code),
                 repeat_column: composite.main_effect.code == "V_LINE_3",
+                ramp: composite.main_effect.code == "RND_2_5_RAMP",
+                enhanced_poison: composite
+                    .sub_effects
+                    .iter()
+                    .any(|effect| effect.code == "ENEMY_POISON_DAMAGE"),
+                ..HitModifiers::default()
             };
             let mut confirmed_hits = Vec::new();
             for (index, mut component) in std::iter::once(composite.main_effect)
@@ -71,10 +80,13 @@ impl Battle<'_> {
                                 actor,
                                 &confirmed_hits,
                                 Some(PROBABILITIES[level as usize]),
+                                modifiers.enhanced_poison,
                             );
                         }
-                        "ENEMY_STATUS_INFLICT" => self.hit_status(actor, &confirmed_hits, None),
-                        "IGNORE_ENEMY_DEF" => {}
+                        "ENEMY_STATUS_INFLICT" => {
+                            self.hit_status(actor, &confirmed_hits, None, modifiers.enhanced_poison)
+                        }
+                        "IGNORE_ENEMY_DEF" | "ENEMY_POISON_DAMAGE" => {}
                         code => self.apply_special_skill(
                             actor,
                             code,
@@ -165,9 +177,25 @@ impl Battle<'_> {
         };
         let mut confirmed_hits = Vec::new();
         if let Some(SkillMasterDataEffectData::RandomAttack(data)) = &skill.effect_data {
-            for _ in 0..data.hit_count {
-                let target = targets[self.random.next_bounded(targets.len() as u32) as usize];
-                if self.skill_hit(actor, target, skill, fixed, modifiers)? {
+            let fixed_target = modifiers
+                .ramp
+                .then(|| targets[self.random.next_bounded(targets.len() as u32) as usize]);
+            for index in 0..data.hit_count {
+                let target = fixed_target.unwrap_or_else(|| {
+                    targets[self.random.next_bounded(targets.len() as u32) as usize]
+                });
+                if modifiers.ramp && !self.alive(target) {
+                    break;
+                }
+                let mut hit = modifiers;
+                // Ramp multiplier = 1 + zero-based HIT index × 100/1000.
+                hit.sequence = 1.0
+                    + if modifiers.ramp {
+                        index as f32 * 0.1
+                    } else {
+                        0.0
+                    };
+                if self.skill_hit(actor, target, skill, fixed, hit)? {
                     confirmed_hits.push(target);
                 }
             }
@@ -213,7 +241,11 @@ impl Battle<'_> {
                         } else {
                             self.stat(target, false)
                         },
-                        sequence: 1.0,
+                        sequence: if modifiers.ramp {
+                            modifiers.sequence
+                        } else {
+                            1.0
+                        },
                         skill: skill.correction_value,
                         affinity: match modifiers.affinity {
                             Some((advantage, _))
@@ -270,9 +302,13 @@ impl Battle<'_> {
                 }
                 status_abnormality::update_buff_state(ch);
             }
-            Some(D::StatusAbnormality(v)) if self.random.probability(v.application_rate) => {
-                self.add_status(actor, target, v.status_abnormality_id)
-            }
+            Some(D::StatusAbnormality(v)) if self.random.probability(v.application_rate) => self
+                .add_skill_status(
+                    actor,
+                    target,
+                    v.status_abnormality_id,
+                    modifiers.enhanced_poison,
+                ),
             Some(D::Heal(v)) => {
                 let hp = &mut self.combatants[target].character.hp;
                 // Skill recovery = target maximum HP * heal rate.

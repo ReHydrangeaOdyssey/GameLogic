@@ -106,7 +106,10 @@ pub fn update_turn(
             if poison {
                 state.poison_cycle_turns = n;
                 if n.is_multiple_of(3) {
-                    update.poison_damage = crate::battle::damage::poison(character.hp.max_hp)?;
+                    update.poison_damage = crate::battle::damage::poison_with_strength(
+                        character.hp.max_hp,
+                        state.poison_strength_permille,
+                    )?;
                 }
             }
             state.elapsed_turns = state
@@ -149,7 +152,14 @@ pub fn resolve_poison(
         return Err(Error::InvalidValue("Quest HP"));
     }
     // Applied damage = min(current HP, max HP × 0.10, 5000).
-    let damage = crate::battle::damage::poison(character.hp.max_hp)?.min(character.hp.current_hp);
+    let strength = character
+        .status_abnormalities
+        .iter()
+        .find(|state| state.status_id == Status::Poison)
+        .ok_or(Error::InvalidValue("Quest poison state"))?
+        .poison_strength_permille;
+    let damage = crate::battle::damage::poison_with_strength(character.hp.max_hp, strength)?
+        .min(character.hp.current_hp);
     character.hp.current_hp -= damage;
     Ok(Some(PoisonHit {
         damage,

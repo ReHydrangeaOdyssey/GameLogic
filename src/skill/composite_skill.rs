@@ -25,15 +25,13 @@ impl CompositeSkill {
         {
             return Err(Error::InvalidValue("invalid V_LINE_3 Skill component"));
         }
-        if self.main_effect.code.ends_with("_RAMP")
-            || self
-                .sub_effects
-                .iter()
-                .any(|effect| effect.code == "ENEMY_POISON_DAMAGE")
+        if self.main_effect.code == "RND_2_5_RAMP"
+            && (main.effect_id != SkillEffectID::Attack
+                || main.damage_value_type != SkillDamageValueType::Rate
+                || main.target_range != SkillTargetRange::Random
+                || self.main_effect.random_hit_range != Some((2, 5)))
         {
-            return Err(Error::InvalidValue(
-                "blocked_spec: unresolved Skill calculation",
-            ));
+            return Err(Error::InvalidValue("invalid RND_2_5_RAMP Skill component"));
         }
         let double_effects = self
             .sub_effects
@@ -136,6 +134,7 @@ impl CompositeSkill {
                 !main && self.main_effect.effect.effect_id == SkillEffectID::Attack
             }
             "SELF_DAMAGE" => !main,
+            "ENEMY_POISON_DAMAGE" => !main,
             _ => false,
         };
         if !valid || (main && component.effect.target_side != SkillTargetSide::SelfTarget) {

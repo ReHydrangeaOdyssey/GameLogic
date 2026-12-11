@@ -1,4 +1,4 @@
-use crate::{Error, model::StatusAbnormalityID as Status, status_abnormality};
+use crate::{Error, model::StatusAbnormalityID as Status};
 
 use super::Battle;
 
@@ -94,7 +94,13 @@ impl Battle<'_> {
         self.combatants[actor].character.hp.max_hp = state.base_hp;
     }
 
-    pub(super) fn hit_status(&mut self, actor: usize, targets: &[usize], probability: Option<f32>) {
+    pub(super) fn hit_status(
+        &mut self,
+        actor: usize,
+        targets: &[usize],
+        probability: Option<f32>,
+        enhanced_poison: bool,
+    ) {
         const ORDER: [Status; 5] = [
             Status::Poison,
             Status::Blindness,
@@ -107,12 +113,10 @@ impl Battle<'_> {
                 continue;
             }
             let status = ORDER[self.random.next_bounded(ORDER.len() as u32) as usize];
-            if probability.is_some_and(|rate| !self.random.probability(rate))
-                || status_abnormality::contains(&self.combatants[target].character, status)
-            {
+            if probability.is_some_and(|rate| !self.random.probability(rate)) {
                 continue;
             }
-            self.add_status(actor, target, status);
+            self.add_skill_status(actor, target, status, enhanced_poison);
         }
     }
 }

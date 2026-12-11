@@ -670,6 +670,7 @@ fn quest_normal_turn_rewaits_before_natural_release_and_skips_interrupts() {
             status_id: StatusAbnormalityID::Blindness,
             elapsed_turns: 6,
             poison_cycle_turns: 0,
+            poison_strength_permille: 0,
         }],
         ..Default::default()
     }];

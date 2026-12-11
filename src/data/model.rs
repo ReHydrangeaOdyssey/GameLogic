@@ -20,6 +20,7 @@ pub struct StatusAbnormalityState {
     pub status_id: StatusAbnormalityID,
     pub elapsed_turns: u32,
     pub poison_cycle_turns: u32,
+    pub poison_strength_permille: u32,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkillBattleState {
