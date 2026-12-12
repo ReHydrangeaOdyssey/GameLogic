@@ -8,7 +8,7 @@ pub(super) struct SpecialSkills {
     attack: (u8, f32),
     max_hp_turns: u8,
     status_turns: u8,
-    nullify_damage: bool,
+    nullify_damage_turns: u16,
 }
 
 impl SpecialSkills {
@@ -18,7 +18,7 @@ impl SpecialSkills {
             attack: (0, 0.0),
             max_hp_turns: 0,
             status_turns: 0,
-            nullify_damage: false,
+            nullify_damage_turns: 0,
         }
     }
 
@@ -31,7 +31,7 @@ impl SpecialSkills {
     }
 
     pub(super) fn hit_damage(&mut self, damage: f32) -> f32 {
-        if std::mem::take(&mut self.nullify_damage) {
+        if std::mem::take(&mut self.nullify_damage_turns) != 0 {
             0.0
         } else {
             damage
@@ -66,7 +66,9 @@ impl Battle<'_> {
                 state.max_hp_turns = 20;
             }
             "SELF_IMMUNE_ENEMY_STATUS_SKILL" if state.status_turns == 0 => state.status_turns = 20,
-            "SELF_NULLIFY_RECEIVED_DAMAGE" => state.nullify_damage = true,
+            "SELF_NULLIFY_RECEIVED_DAMAGE" if state.nullify_damage_turns == 0 => {
+                state.nullify_damage_turns = 999;
+            }
             "SELF_DAMAGE" => hp.current_hp = 1.0_f32.min(hp.max_hp),
             _ => {}
         }
@@ -80,6 +82,7 @@ impl Battle<'_> {
             state.attack.1 = 0.0;
         }
         state.status_turns = state.status_turns.saturating_sub(1);
+        state.nullify_damage_turns = state.nullify_damage_turns.saturating_sub(1);
         state.max_hp_turns = state.max_hp_turns.saturating_sub(1);
         if state.max_hp_turns == 0 {
             let hp = &mut self.combatants[actor].character.hp;
