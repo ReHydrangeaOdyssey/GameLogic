@@ -13,6 +13,7 @@ pub struct Drop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Enemy {
     pub id: u32,
+    pub bosstype: u8,
     pub drop: BTreeMap<u32, Drop>,
 }
 
@@ -56,37 +57,6 @@ pub enum EnemyObjectType {
     PoorBox,
 }
 
-impl EnemyObjectType {
-    pub(super) fn qualifies_for_guaranteed_drop(self) -> bool {
-        matches!(self, Self::Normal | Self::PoorBox)
-    }
-}
-
-impl Plan {
-    pub fn guaranteed_drop_reserved(
-        &self,
-        object_types: &BTreeMap<u32, EnemyObjectType>,
-    ) -> Result<bool, Error> {
-        let final_wave = self
-            .waves
-            .last()
-            .ok_or(Error::InvalidValue("missing final Quest Wave"))?;
-        let mut reserved = false;
-        for enemy in final_wave {
-            let object_type = object_types
-                .get(&enemy.enemy.id)
-                .ok_or(Error::InvalidValue("missing Quest enemy object type"))?;
-            reserved |= object_type.qualifies_for_guaranteed_drop()
-                && enemy
-                    .enemy
-                    .drop
-                    .values()
-                    .any(|drop| drop.probability == 1.0);
-        }
-        Ok(reserved)
-    }
-}
-
 impl Placement {
     pub fn validate(&self) -> Result<(), Error> {
         match self {
@@ -126,7 +96,12 @@ impl Placement {
     }
 }
 
-fn validate_enemy(enemy: &Enemy) -> Result<(), Error> {
+pub(super) fn validate_enemy(enemy: &Enemy) -> Result<(), Error> {
+    if enemy.bosstype > 3
+        || (enemy.bosstype != 0 && !enemy.drop.values().any(|drop| drop.probability > 0.0))
+    {
+        return Err(Error::InvalidValue("Quest boss drop configuration"));
+    }
     if enemy.drop.contains_key(&0) {
         return Err(Error::InvalidValue("zero OfflineItemID"));
     }

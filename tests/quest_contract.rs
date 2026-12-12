@@ -135,70 +135,54 @@ fn packed_reference_boundaries() {
 }
 
 #[test]
-fn final_wave_reserves_its_last_slot_for_normal_enemies_or_poor_boxes() {
+fn bosses_use_frozen_slots_even_when_their_enemy_type_is_a_box() {
     use game_logic::quest::{
         drops::Drops,
         placement::{Drop, Enemy, EnemyObjectType, FixedEnemy, Placement, prepare},
     };
-    let fixed = |id: u32, last_item: u32| FixedEnemy {
+    let fixed = |id: u32, bosstype: u8, weight| FixedEnemy {
         enemy: Enemy {
             id,
-            drop: (1..=last_item)
-                .map(|item| {
-                    (
-                        item,
-                        Drop {
-                            probability: 1.0,
-                            count: 1,
-                        },
-                    )
-                })
-                .collect(),
+            bosstype,
+            drop: [(
+                1,
+                Drop {
+                    probability: weight,
+                    count: 1,
+                },
+            )]
+            .into(),
         },
         slot: id as u8,
         multi: vec![],
     };
-    let rich = fixed(1, 4);
-    let poor = fixed(2, 1);
-    let types = [(1, EnemyObjectType::RichBox), (2, EnemyObjectType::PoorBox)].into();
-    let rich_only = prepare(&[Placement::Fixed(vec![rich.clone()])], 0, 1).unwrap();
-    assert!(!rich_only.guaranteed_drop_reserved(&types).unwrap());
-
-    let mut plan = prepare(&[Placement::Fixed(vec![rich, poor])], 0, 1).unwrap();
-    assert!(plan.guaranteed_drop_reserved(&types).unwrap());
-    assert!(
-        plan.guaranteed_drop_reserved(&[(2, EnemyObjectType::PoorBox)].into())
-            .is_err()
-    );
-    let mut drops = Drops::new(true);
+    let mut plan = prepare(
+        &[Placement::Fixed(vec![fixed(1, 0, 1.0), fixed(2, 1, 0.01)])],
+        0,
+        1,
+    )
+    .unwrap();
+    let mut drops = Drops::new(&plan.waves);
     let mut expected_random = plan.random.clone();
-    for _ in 0..4 {
-        expected_random.probability(1.0);
+    for (index, kind) in [EnemyObjectType::Normal, EnemyObjectType::PoorBox]
+        .into_iter()
+        .enumerate()
+    {
+        expected_random.next_bounded(10_000);
+        drops
+            .first_zero_hp(1, 1, &plan.waves[0][index], kind, &mut plan.random)
+            .unwrap();
+        assert_eq!(plan.random.state(), expected_random.state());
     }
-    drops
-        .first_zero_hp(
-            1,
-            1,
-            &plan.waves[0][0],
-            EnemyObjectType::RichBox,
-            &mut plan.random,
-        )
-        .unwrap();
-    assert_eq!(drops.results().len(), 3);
-    assert!(!drops.claimed());
-    assert_eq!(plan.random.state(), expected_random.state());
-    drops
-        .first_zero_hp(
-            1,
-            1,
-            &plan.waves[0][1],
-            EnemyObjectType::PoorBox,
-            &mut plan.random,
-        )
-        .unwrap();
-    assert_eq!(drops.results().len(), 4);
-    assert_eq!(drops.results()[3].enemy_position, 2);
-    assert!(drops.claimed());
+    assert_eq!(
+        drops
+            .results()
+            .iter()
+            .map(|award| award.enemy_position)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(drops.evaluation_order(), [(1, 1), (1, 2)]);
 }
 
 #[test]
@@ -218,12 +202,11 @@ fn restored_drop_ledger_skips_previously_evaluated_instances() {
         item_id: 2,
         count,
     };
-    let mut ledger =
-        Drops::from_checkpoint(vec![award.clone()], [(1, 3), (1, 4)].into(), false, false).unwrap();
     let mut random = Random::from_state(u64::MAX);
     let mut enemy = PlannedEnemy {
         instance_id: 8,
         enemy: Enemy {
+            bosstype: 0,
             id: 9,
             drop: [(
                 2,
@@ -238,6 +221,15 @@ fn restored_drop_ledger_skips_previously_evaluated_instances() {
         occupied_slots: vec![3],
         source_candidate_index: None,
     };
+    let wave = (3..=7)
+        .map(|slot| PlannedEnemy {
+            slot,
+            ..enemy.clone()
+        })
+        .collect();
+    let waves = [wave];
+    let mut ledger =
+        Drops::from_checkpoint(&waves, vec![award.clone()], vec![(1, 3), (1, 4)]).unwrap();
     ledger
         .first_zero_hp(1, 2, &enemy, EnemyObjectType::Normal, &mut random)
         .unwrap();
@@ -281,7 +273,7 @@ fn restored_drop_ledger_skips_previously_evaluated_instances() {
         .initialize_wave(1, 2, &starting, &mut random)
         .unwrap();
     assert_eq!(random.state(), settled);
-    assert!(Drops::from_checkpoint(vec![award], [(1, 4)].into(), false, false).is_err());
+    assert!(Drops::from_checkpoint(&waves, vec![award], vec![(1, 4)]).is_err());
 }
 
 #[test]
@@ -295,6 +287,7 @@ fn wave_plan_retains_original_candidate_indices_without_additional_draws() {
     };
 
     let enemy = Enemy {
+        bosstype: 0,
         id: 9,
         drop: Default::default(),
     };
@@ -342,7 +335,11 @@ fn quest_wave_entry_uses_order_draws_before_initial_zero_hp_rewards() {
     };
     let plan = |slot, drop| PlannedEnemy {
         instance_id: u32::from(slot) + 1,
-        enemy: Enemy { id: 1, drop },
+        enemy: Enemy {
+            id: 1,
+            bosstype: 0,
+            drop,
+        },
         slot,
         occupied_slots: vec![slot],
         source_candidate_index: None,
@@ -385,7 +382,7 @@ fn quest_wave_entry_uses_order_draws_before_initial_zero_hp_rewards() {
     expected.next_bounded(4);
     expected.next_bounded(4);
     assert!(!expected.probability(0.3));
-    let mut drops = Drops::new(false);
+    let mut drops = Drops::new(&[]);
     let entry = finalize(1, 2, &[actor(1, 100.)], &wave, &mut drops, &mut random).unwrap();
     assert_eq!(entry.ally_timing[0].remaining, 0.);
     assert_eq!(entry.enemy_timing[0].score, 0.);
@@ -546,6 +543,7 @@ fn quest_poison_ko_records_rewards_once() {
         occupied_slots: vec![1],
         source_candidate_index: None,
         enemy: Enemy {
+            bosstype: 0,
             id: 1,
             drop: [(
                 2,
@@ -565,7 +563,7 @@ fn quest_poison_ko_records_rewards_once() {
         ..Default::default()
     };
     status::apply(&mut character, StatusAbnormalityID::Poison);
-    let mut ledger = Drops::new(false);
+    let mut ledger = Drops::new(&[]);
     let mut random = Random::from_state(42);
     let target = RewardTarget {
         wave: 1,
@@ -603,7 +601,7 @@ fn quest_poison_ko_records_rewards_once() {
             ..tick.clone()
         },
     ];
-    let mut wave_drops = Drops::new(false);
+    let mut wave_drops = Drops::new(&[]);
     let mut wave_random = Random::from_state(42);
     let hits = resolve_poison_phase(
         &mut both,
@@ -735,6 +733,7 @@ fn quest_poor_box_rewards_and_rich_box_retirement_keep_distinct_ledgers() {
         occupied_slots: vec![slot],
         source_candidate_index: None,
         enemy: Enemy {
+            bosstype: 0,
             id: 1,
             drop: [(
                 2,
@@ -770,7 +769,7 @@ fn quest_poor_box_rewards_and_rich_box_retirement_keep_distinct_ledgers() {
             retired_without_reward: &mut poor_retired,
         },
     ];
-    let mut ledger = Drops::new(true);
+    let mut ledger = Drops::new(&[]);
     let mut random = Random::from_state(42);
     assert!(break_poor_boxes(1, 1, &[2, 1], &mut objects, &mut ledger, &mut random).is_err());
     assert_eq!(random.state(), 42);
@@ -779,7 +778,6 @@ fn quest_poor_box_rewards_and_rich_box_retirement_keep_distinct_ledgers() {
     break_poor_boxes(1, 1, &[2], &mut objects, &mut ledger, &mut random).unwrap();
     assert_eq!(objects[1].hp.current_hp, 0.);
     assert_eq!(ledger.results()[0].enemy_position, 2);
-    assert!(ledger.claimed());
     let settled = random.state();
     assert_eq!(retire_after_clear(&mut objects), [1]);
     assert!(rich_retired);
@@ -996,6 +994,7 @@ fn quest_normal_hit_commits_gauge_hp_and_first_defeat_together() {
         occupied_slots: vec![1],
         source_candidate_index: None,
         enemy: Enemy {
+            bosstype: 0,
             id: 7,
             drop: [(
                 2,
@@ -1017,7 +1016,7 @@ fn quest_normal_hit_commits_gauge_hp_and_first_defeat_together() {
     };
     let mut combo = Combo::default();
     let mut rng = Random::from_state(42);
-    let mut drops = Drops::new(false);
+    let mut drops = Drops::new(&[]);
     let master = MasterData::new(ProcessedMasterData::default()).unwrap();
     let result = execute_hit(
         Attacker {
