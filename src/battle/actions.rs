@@ -57,8 +57,7 @@ impl Battle<'_> {
         let aggro = if ignore_aggro {
             None
         } else {
-            self.choose_effect(actor, AbilityEffectID::DrawAggro, false, |_, _, _| true)
-                .map(|v| v.0)
+            self.choose_reaction(actor, AbilityEffectID::DrawAggro, false)
         };
         let origin = aggro
             .or_else(|| self.priority_target(actor))
@@ -236,9 +235,8 @@ impl Battle<'_> {
             && previous_hp.is_finite()
             && previous_hp > 0.0
             && self.combatants[recipient].character.hp.current_hp == 0.0;
-        let pursuit =
-            self.choose_effect(actor, AbilityEffectID::Pursuit, true, |_, i, _| i != actor);
-        if let Some((i, _)) = pursuit {
+        let pursuit = self.choose_reaction(actor, AbilityEffectID::Pursuit, true);
+        if let Some(i) = pursuit {
             self.secondary_damage(i, target, recipient)?;
         } else if context.cover.is_none() {
             self.counter(actor, target)?;
@@ -269,6 +267,10 @@ impl Battle<'_> {
         if self.counter_used || !self.reaction_available(target, AbilityEffectID::Counter) {
             return Ok(());
         }
+        if self.has_skill_reaction(target, AbilityEffectID::Counter) {
+            self.roll_skill_reaction();
+            return self.resolve_counter(actor, target, None);
+        }
         if let Some(slot) =
             (0..self.combatants[target].character.ability_states.len()).find(|&slot| {
                 let ability = self.ability(target, slot);
@@ -287,17 +289,30 @@ impl Battle<'_> {
         target: usize,
         slot: usize,
     ) -> Result<(), crate::Error> {
-        if self.roll(target, slot)
-            && self
-                .activate_effect(actor, AbilityEffectID::CounterDisable)
-                .is_none()
-        {
-            self.mark(target, slot);
-            self.skill_reaction_used_effects[target].insert(AbilityEffectID::Counter);
-            self.counter_used = true;
-            self.secondary_damage(target, actor, actor)?;
+        if self.roll(target, slot) {
+            self.resolve_counter(actor, target, Some(slot))?;
         }
         Ok(())
+    }
+
+    fn resolve_counter(
+        &mut self,
+        actor: usize,
+        target: usize,
+        equipped_slot: Option<usize>,
+    ) -> Result<(), crate::Error> {
+        if self
+            .activate_effect(actor, AbilityEffectID::CounterDisable)
+            .is_some()
+        {
+            return Ok(());
+        }
+        if let Some(slot) = equipped_slot {
+            self.mark(target, slot);
+        }
+        self.skill_reaction_used_effects[target].insert(AbilityEffectID::Counter);
+        self.counter_used = true;
+        self.secondary_damage(target, actor, actor)
     }
 
     fn secondary_damage(

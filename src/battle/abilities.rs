@@ -180,22 +180,14 @@ impl Battle<'_> {
         predicate: impl Fn(&Self, usize, usize) -> bool,
     ) -> Option<(usize, usize)> {
         let side = self.combatants[actor].side;
-        let is_reaction = matches!(
-            effect,
-            AbilityEffectID::DrawAggro | AbilityEffectID::Pursuit
-        );
         let mut candidates = Vec::new();
         for i in 0..self.combatants.len() {
             if !self.alive(i) || (self.combatants[i].side == side) != same_side {
                 continue;
             }
             if let Some(s) = self.slot(i, effect) {
-                let eligible = if is_reaction {
-                    self.reaction_available(i, effect) && self.eligible(i, s)
-                } else {
-                    self.combatants[i].character.ability_states[s].activation_count
-                        < self.ability(i, s).max_activation_count
-                };
+                let eligible = self.combatants[i].character.ability_states[s].activation_count
+                    < self.ability(i, s).max_activation_count;
                 if eligible && predicate(self, i, s) {
                     candidates.push((i, s));
                 }
@@ -206,13 +198,59 @@ impl Battle<'_> {
         let (i, slot) = candidates.first().copied()?;
         if self.roll(i, slot) {
             self.mark(i, slot);
-            if is_reaction {
-                self.skill_reaction_used_effects[i].insert(effect);
-            }
             Some((i, slot))
         } else {
             None
         }
+    }
+
+    pub(super) fn choose_reaction(
+        &mut self,
+        actor: usize,
+        effect: AbilityEffectID,
+        same_side: bool,
+    ) -> Option<usize> {
+        let side = self.combatants[actor].side;
+        let mut candidates = Vec::new();
+        for (i, target) in self.combatants.iter().enumerate() {
+            if i == actor
+                || (target.side == side) != same_side
+                || !self.reaction_available(i, effect)
+            {
+                continue;
+            }
+            let skill = self.has_skill_reaction(i, effect);
+            let equipped = self.slot(i, effect).filter(|&slot| self.eligible(i, slot));
+            if skill || equipped.is_some() {
+                candidates.push((i, skill, equipped));
+            }
+        }
+        candidates.sort_by_key(|&(i, _, _)| self.combatants[i].position);
+        shuffle(&mut candidates, &mut self.random);
+        let (i, skill, equipped) = candidates.first().copied()?;
+        if skill {
+            self.roll_skill_reaction();
+        } else {
+            let slot = equipped?;
+            if !self.roll(i, slot) {
+                return None;
+            }
+            self.mark(i, slot);
+        }
+        self.skill_reaction_used_effects[i].insert(effect);
+        Some(i)
+    }
+
+    pub(super) fn has_skill_reaction(&self, actor: usize, effect: AbilityEffectID) -> bool {
+        let character = &self.combatants[actor].character;
+        self.special_skills[actor].has_reaction(effect)
+            && !status_abnormality::contains(character, StatusAbnormalityID::Coma)
+            && !status_abnormality::contains(character, StatusAbnormalityID::Silence)
+    }
+
+    pub(super) fn roll_skill_reaction(&mut self) {
+        // At 1000 per mille the cutoff is 1000 ? 10 = 10000, so every draw succeeds.
+        self.random.next_bounded(10_000);
     }
 
     pub(super) fn reaction_available(&self, i: usize, effect: AbilityEffectID) -> bool {

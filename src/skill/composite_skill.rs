@@ -119,7 +119,11 @@ impl CompositeSkill {
             "SELF_BUFF_NORMAL_ATTACK_DAMAGE" | "SELF_BUFF_MAX_HP" => {
                 main && component.level.is_some_and(|level| level > 0)
             }
-            "SELF_IMMUNE_ENEMY_STATUS_SKILL" | "SELF_NULLIFY_RECEIVED_DAMAGE" => main,
+            "SELF_IMMUNE_ENEMY_STATUS_SKILL"
+            | "SELF_NULLIFY_RECEIVED_DAMAGE"
+            | "SELF_COUNTER"
+            | "SELF_TAUNT"
+            | "FOLLOW_UP_FRIEND_ATTACK" => main,
             "IGNORE_ENEMY_DEF" => {
                 !main
                     && self.main_effect.effect.effect_id == SkillEffectID::Attack
