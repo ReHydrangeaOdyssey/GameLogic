@@ -71,6 +71,11 @@ const ALLOWED: &[(AbilityEffectID, AbilityConditionID, AbilityTarget)] = &[
         AbilityTarget::AllySingle,
     ),
     (
+        AbilityEffectID::Cover,
+        AbilityConditionID::Attacked,
+        AbilityTarget::SelfTarget,
+    ),
+    (
         AbilityEffectID::DamageIncrease,
         AbilityConditionID::HpFullNormalAttack,
         AbilityTarget::None,

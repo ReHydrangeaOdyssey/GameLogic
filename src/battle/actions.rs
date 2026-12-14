@@ -85,13 +85,16 @@ impl Battle<'_> {
         .collect();
         let cover = self
             .choose_effect(actor, AbilityEffectID::Cover, false, |battle, i, s| {
-                targets.iter().any(|&t| {
-                    t != i
-                        && battle.hp_threshold(
-                            t,
-                            battle.ability(i, s).activation_condition.condition_value,
-                        )
-                })
+                let condition = &battle.ability(i, s).activation_condition;
+                !battle.combatants[i].character.ability_states[s].activated_this_turn
+                    && targets.contains(&i)
+                    && match condition.condition_id {
+                        AbilityConditionID::Attacked => true,
+                        AbilityConditionID::AllyHpAtOrBelowThresholdAttacked => targets
+                            .iter()
+                            .any(|&t| t != i && battle.hp_threshold(t, condition.condition_value)),
+                        _ => false,
+                    }
             })
             .map(|v| v.0);
         let mut context = AttackContext {
@@ -218,7 +221,7 @@ impl Battle<'_> {
         let defense = if context.ignore_defense {
             0.0
         } else {
-            self.stat(target, false)
+            self.stat(recipient, false)
         };
         let mut damage = skill::normal_damage(
             self.stat(actor, true),
@@ -237,7 +240,7 @@ impl Battle<'_> {
             && self.combatants[recipient].character.hp.current_hp == 0.0;
         let pursuit = self.choose_reaction(actor, AbilityEffectID::Pursuit, true);
         if let Some(i) = pursuit {
-            self.secondary_damage(i, target, recipient)?;
+            self.secondary_damage(i, recipient, recipient)?;
         } else if context.cover.is_none() {
             self.counter(actor, target)?;
         }
