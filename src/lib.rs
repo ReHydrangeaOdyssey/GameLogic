@@ -5,6 +5,8 @@
 pub mod ability;
 pub mod battle;
 pub mod data;
+#[cfg(feature = "master-source")]
+pub mod master_source;
 pub mod party;
 pub mod pseudorandom;
 pub mod quest;

@@ -8,4 +8,8 @@ license = "MIT"
 name = "game_logic"
 path = "src/lib.rs"
 
+[features]
+master-source = ["dep:serde"]
+
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
