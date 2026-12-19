@@ -41,8 +41,9 @@ jobs:
           from pathlib import Path
           data = json.loads(Path("metadata.json").read_text())
           root = next(p for p in data["packages"] if Path(p["manifest_path"]).resolve() == Path("Cargo.toml").resolve())
-          assert not root["dependencies"], "GameLogic must remain free of external and application dependencies"
+          assert all(d["name"] == "serde" and d["optional"] and d.get("path") is None for d in root["dependencies"]), "Only optional source-record serialization may be enabled"
+          assert not root["features"].get("default"), "GameLogic combat must remain dependency-free"
           PY
       # The identical fixture is executed on WASM by Client's contract job.
       - run: cargo +stable build --locked --target wasm32-unknown-unknown
-      - run: cargo +stable clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo +stable clippy --locked --target wasm32-unknown-unknown --features master-source -- -D warnings
