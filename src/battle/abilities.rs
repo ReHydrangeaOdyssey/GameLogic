@@ -19,9 +19,11 @@ impl Battle<'_> {
 
     pub(super) fn roll(&mut self, i: usize, slot: usize) -> bool {
         self.eligible(i, slot)
-            && self
-                .random
-                .probability(self.ability(i, slot).activation_rate)
+            && (self.ability(i, slot).activation_condition.condition_id
+                == AbilityConditionID::BattleStart
+                || self
+                    .random
+                    .probability(self.ability(i, slot).activation_rate))
     }
 
     pub(super) fn mark(&mut self, i: usize, slot: usize) {
@@ -81,10 +83,14 @@ impl Battle<'_> {
             {
                 continue;
             }
-            if self.roll(i, slot) {
-                self.mark(i, slot);
-                self.apply_ability(i, slot);
-            }
+            self.evaluate_slot(i, slot);
+        }
+    }
+
+    fn evaluate_slot(&mut self, i: usize, slot: usize) {
+        if self.roll(i, slot) {
+            self.mark(i, slot);
+            self.apply_ability(i, slot);
         }
     }
 
@@ -113,7 +119,25 @@ impl Battle<'_> {
             master.target,
             AbilityTarget::AllySingle | AbilityTarget::EnemySingle
         ) {
-            shuffle(&mut targets, &mut self.random);
+            if master.effect_id == AbilityEffectID::Heal
+                && master.target == AbilityTarget::AllySingle
+            {
+                targets.sort_by(|&a, &b| {
+                    let a_hp = &self.combatants[a].character.hp;
+                    let b_hp = &self.combatants[b].character.hp;
+                    // Ascending remaining HP ratio, absolute HP, then formation position.
+                    (a_hp.current_hp / a_hp.max_hp)
+                        .total_cmp(&(b_hp.current_hp / b_hp.max_hp))
+                        .then(a_hp.current_hp.total_cmp(&b_hp.current_hp))
+                        .then(
+                            self.combatants[a]
+                                .position
+                                .cmp(&self.combatants[b].position),
+                        )
+                });
+            } else {
+                shuffle(&mut targets, &mut self.random);
+            }
             targets.truncate(1);
         }
         for target in targets {
@@ -133,9 +157,9 @@ impl Battle<'_> {
                 Some(AbilityMasterDataEffectData::Correction(v))
                     if master.effect_id == AbilityEffectID::Heal =>
                 {
-                    // Ability recovery = min(max HP * (1 + correction), max HP).
+                    // Ability recovery = min(max HP * correction, max HP).
                     let hp = &mut self.combatants[target].character.hp;
-                    let amount = (hp.max_hp * (1.0 + v.correction_value)).min(hp.max_hp);
+                    let amount = (hp.max_hp * v.correction_value).min(hp.max_hp);
                     hp.heal(amount);
                     self.events.push(Event::Heal {
                         actor,
@@ -162,11 +186,9 @@ impl Battle<'_> {
                 continue;
             }
             if let Some(s) = self.slot(i, effect) {
-                // Exhaustion is checked before candidate shuffling. Turn flags are checked after selection.
-                if self.combatants[i].character.ability_states[s].activation_count
-                    < self.ability(i, s).max_activation_count
-                    && predicate(self, i, s)
-                {
+                let eligible = self.combatants[i].character.ability_states[s].activation_count
+                    < self.ability(i, s).max_activation_count;
+                if eligible && predicate(self, i, s) {
                     candidates.push((i, s));
                 }
             }
@@ -182,28 +204,161 @@ impl Battle<'_> {
         }
     }
 
+    pub(super) fn choose_reaction(
+        &mut self,
+        actor: usize,
+        effect: AbilityEffectID,
+        same_side: bool,
+    ) -> Option<usize> {
+        let side = self.combatants[actor].side;
+        let mut candidates = Vec::new();
+        for (i, target) in self.combatants.iter().enumerate() {
+            if i == actor
+                || (target.side == side) != same_side
+                || !self.reaction_available(i, effect)
+            {
+                continue;
+            }
+            let skill = self.has_skill_reaction(i, effect);
+            let equipped = self.slot(i, effect).filter(|&slot| self.eligible(i, slot));
+            if skill || equipped.is_some() {
+                candidates.push((i, skill, equipped));
+            }
+        }
+        candidates.sort_by_key(|&(i, _, _)| self.combatants[i].position);
+        shuffle(&mut candidates, &mut self.random);
+        let (i, skill, equipped) = candidates.first().copied()?;
+        if skill {
+            self.roll_skill_reaction();
+        } else {
+            let slot = equipped?;
+            if !self.roll(i, slot) {
+                return None;
+            }
+            self.mark(i, slot);
+        }
+        self.skill_reaction_used_effects[i].insert(effect);
+        Some(i)
+    }
+
+    pub(super) fn has_skill_reaction(&self, actor: usize, effect: AbilityEffectID) -> bool {
+        let character = &self.combatants[actor].character;
+        self.special_skills[actor].has_reaction(effect)
+            && !status_abnormality::contains(character, StatusAbnormalityID::Coma)
+            && !status_abnormality::contains(character, StatusAbnormalityID::Silence)
+    }
+
+    pub(super) fn roll_skill_reaction(&mut self) {
+        // At 1000 per mille the cutoff is 1000 ? 10 = 10000, so every draw succeeds.
+        self.random.next_bounded(10_000);
+    }
+
+    pub(super) fn reaction_available(&self, i: usize, effect: AbilityEffectID) -> bool {
+        self.alive(i) && !self.skill_reaction_used_effects[i].contains(&effect)
+    }
+
     pub(super) fn incapacitated(&mut self, i: usize) {
-        if !self.alive(i) && !self.death_processed[i] {
-            self.death_processed[i] = true;
-            self.evaluate_character(i, AbilityConditionID::Incapacitated, None);
+        if self.begin_incapacitated(i) {
+            for slot in 0..self.combatants[i].character.ability_states.len() {
+                if self.is_incapacitated_ability(i, slot)
+                    && self.ability(i, slot).effect_id != AbilityEffectID::Counter
+                {
+                    self.evaluate_slot(i, slot);
+                }
+            }
+        }
+    }
+
+    pub(super) fn resolve_incapacitated(
+        &mut self,
+        i: usize,
+        normal_attacker: Option<usize>,
+    ) -> Result<(), crate::Error> {
+        let Some(attacker) = normal_attacker else {
+            self.incapacitated(i);
+            return Ok(());
+        };
+        if !self.begin_incapacitated(i) {
+            return Ok(());
+        }
+        let mut eligible = self.alive(attacker)
+            && !self.counter_used
+            && !self.skill_reaction_used_effects[i].contains(&AbilityEffectID::Counter)
+            && !status_abnormality::contains(
+                &self.combatants[i].character,
+                StatusAbnormalityID::Coma,
+            );
+        for slot in 0..self.combatants[i].character.ability_states.len() {
+            if !self.is_incapacitated_ability(i, slot) {
+                continue;
+            }
+            if self.ability(i, slot).effect_id == AbilityEffectID::Counter {
+                if eligible && self.eligible(i, slot) {
+                    eligible = false;
+                    self.apply_counter(attacker, i, slot)?;
+                }
+            } else {
+                self.evaluate_slot(i, slot);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_incapacitated_ability(&self, i: usize, slot: usize) -> bool {
+        self.ability(i, slot).activation_condition.condition_id == AbilityConditionID::Incapacitated
+    }
+
+    fn begin_incapacitated(&mut self, i: usize) -> bool {
+        if self.alive(i) || self.death_processed[i] {
+            return false;
+        }
+        self.death_processed[i] = true;
+        self.clear_special_skills(i);
+        self.ally_incapacitated(i);
+        true
+    }
+
+    fn ally_incapacitated(&mut self, fallen: usize) {
+        let side = self.combatants[fallen].side;
+        for holder in 0..self.combatants.len() {
+            if holder == fallen || !self.alive(holder) || self.combatants[holder].side != side {
+                continue;
+            }
+            for slot in 0..self.combatants[holder].character.ability_states.len() {
+                let master = self.ability(holder, slot);
+                if master.effect_id != AbilityEffectID::IncapacitatedAllyCountStatCorrection
+                    || master.activation_condition.condition_id
+                        != AbilityConditionID::AllyIncapacitated
+                {
+                    continue;
+                }
+                // One stack per confirmed ally KO; no roll and no per-turn suppression.
+                let state = &mut self.combatants[holder].character.ability_states[slot];
+                state.ally_ko_stack_count = state.ally_ko_stack_count.saturating_add(1);
+                self.mark(holder, slot);
+            }
         }
     }
 
     pub(super) fn apply_damage(&mut self, actor: usize, target: usize, damage: f32) {
+        let damage = self.special_skills[target].hit_damage(damage);
         let hp = self.combatants[target].character.hp.current_hp;
         let survives = hp > 0.0
-            && hp - damage.floor() <= 0.0
+            && damage >= hp
             && self
                 .activate_effect(target, AbilityEffectID::SurviveAtOneHp)
                 .is_some();
+        // HP1 endurance limits D to HP - min(HP, 1), so it never heals a survivor.
+        let damage = if survives {
+            damage.min(hp - hp.min(SURVIVAL_HP))
+        } else {
+            damage
+        };
         self.combatants[target].character.hp.damage(damage);
-        if survives {
-            self.combatants[target].character.hp.current_hp = SURVIVAL_HP;
-        }
         self.events.push(Event::Damage {
             actor,
             target,
-            amount: damage.floor(),
+            amount: damage.trunc(),
         });
         if self.alive(target) {
             for slot in 0..self.combatants[target].character.ability_states.len() {

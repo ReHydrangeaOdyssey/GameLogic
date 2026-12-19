@@ -50,9 +50,17 @@ pub fn prepare_character(
         speed: status.speed,
         bp: body.bp,
         skill_state: SkillBattleState {
-            skill_id: loadout.main_skill_id,
+            skill_id: if loadout.main_skill_id == body.skill2_id {
+                0
+            } else {
+                loadout.main_skill_id
+            },
             activation_count: 0,
         },
+        uf_skill_state: (body.skill2_id != 0).then_some(SkillBattleState {
+            skill_id: body.skill2_id,
+            activation_count: 0,
+        }),
         tactics_ids: body.tactics_ids.clone(),
         ability_states: loadout
             .ability_ids
@@ -61,6 +69,7 @@ pub fn prepare_character(
                 ability_id,
                 activation_count: 0,
                 activated_this_turn: false,
+                ally_ko_stack_count: 0,
             })
             .collect(),
         owner_player_id,
@@ -74,19 +83,17 @@ pub fn party_status(
     body: &CharacterMasterData,
     followers: [Option<&CharacterMasterData>; FOLLOWER_SLOT_COUNT],
 ) -> Result<PartyCharacterStatus, Error> {
+    crate::data::character_id::validate_distinct_characters(
+        std::iter::once(body.id).chain(followers.iter().flatten().map(|follower| follower.id)),
+    )
+    .map_err(|_| Error::InvalidFollower)?;
     for (slot, follower) in followers.iter().enumerate() {
         if let Some(follower) = follower
-            && (follower.id == body.id
-                || follower.rarity > body.rarity
+            && (follower.rarity > body.rarity
                 || (slot == LOWER_RARITY_SLOT && follower.rarity == body.rarity))
         {
             return Err(Error::InvalidFollower);
         }
-    }
-    if let [Some(a), Some(b)] = followers
-        && a.id == b.id
-    {
-        return Err(Error::InvalidFollower);
     }
     let mut status = PartyCharacterStatus {
         id: body.id,
@@ -110,12 +117,15 @@ pub fn validate_main_skill(
     skill_id: u32,
 ) -> Result<(), Error> {
     party_status(body, followers)?;
-    if body.skill_ids.contains(&skill_id)
-        || followers
-            .into_iter()
-            .flatten()
-            .any(|f| f.skill_ids.contains(&skill_id))
-    {
+    let mut candidates = std::iter::once(body)
+        .chain(followers.into_iter().flatten())
+        .flat_map(|character| character.skill_ids.iter().copied());
+    let allowed = if skill_id == 0 {
+        candidates.next().is_none()
+    } else {
+        candidates.any(|id| id == skill_id)
+    };
+    if allowed {
         Ok(())
     } else {
         Err(Error::InvalidEquipment)

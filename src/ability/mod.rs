@@ -10,6 +10,9 @@ mod allowed;
 use crate::{Error, model::*, pseudorandom::Random};
 
 pub fn validate(ability: &AbilityMasterData) -> Result<(), Error> {
+    if ability.id == 0 || ability.id == u32::MAX {
+        return Err(Error::InvalidValue("reserved Ability ID"));
+    }
     use AbilityEffectID as E;
     use AbilityMasterDataEffectData as D;
     crate::rate(ability.activation_rate)?;
@@ -17,9 +20,10 @@ pub fn validate(ability: &AbilityMasterData) -> Result<(), Error> {
         return Err(Error::InvalidValue("ability effect/condition/target"));
     }
     let valid = match (&ability.effect_data, ability.effect_id) {
-        (Some(D::StatCorrection(v)), E::Buff | E::Debuff) => {
-            v.attack.is_finite() && v.defense.is_finite()
-        }
+        (
+            Some(D::StatCorrection(v)),
+            E::Buff | E::Debuff | E::IncapacitatedAllyCountStatCorrection,
+        ) => v.attack.is_finite() && v.defense.is_finite(),
         (
             Some(D::Correction(v)),
             E::DamageIncrease | E::FixedDamageIncrease | E::Heal | E::CastleBreakDamageIncrease,
@@ -39,10 +43,6 @@ pub fn validate(ability: &AbilityMasterData) -> Result<(), Error> {
         (Some(D::StatusAbnormality(v)), E::StatusAbnormalityAttack) => {
             v.status.is_some() && v.avoidance_type.is_none()
         }
-        (
-            Some(D::IncapacitatedAllyCountStatCorrection(v)),
-            E::IncapacitatedAllyCountStatCorrection,
-        ) => valid_entries(&v.entries),
         (
             Some(D::NoParameter(_)),
             E::Counter
@@ -84,19 +84,6 @@ pub fn validate(ability: &AbilityMasterData) -> Result<(), Error> {
         return Err(Error::InvalidValue("ability damage multiplier"));
     }
     Ok(())
-}
-
-fn valid_entries(entries: &[AbilityIncapacitatedAllyCountStatCorrectionEntry]) -> bool {
-    if entries.len() != crate::formation::MAX_PARTY_SIZE {
-        return false;
-    }
-    let mut entries: Vec<_> = entries.iter().collect();
-    entries.sort_by_key(|e| e.incapacitated_ally_count);
-    entries.iter().enumerate().all(|(i, e)| {
-        e.incapacitated_ally_count == i as u32 && e.attack.is_finite() && e.defense.is_finite()
-    }) && entries
-        .windows(2)
-        .all(|pair| pair[0].attack <= pair[1].attack && pair[0].defense <= pair[1].defense)
 }
 
 pub fn every_n_turns(current_turn: u32, interval: u32) -> bool {

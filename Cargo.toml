@@ -2,9 +2,14 @@
 name = "GameLogic"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [lib]
 name = "game_logic"
 path = "src/lib.rs"
 
+[features]
+master-source = ["dep:serde"]
+
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }

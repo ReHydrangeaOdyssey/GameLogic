@@ -1,14 +1,12 @@
 const XORSHIFT_INPUT_SHIFT: u32 = 18;
 const XORSHIFT_OUTPUT_SHIFT: u32 = 27;
 const ROTATION_SHIFT: u32 = 59;
-const DAMAGE_MULTIPLIER_STEP: f32 = 0.0001;
 
 use crate::Error;
 
 const MULTIPLIER: u64 = 6_364_136_223_846_793_005;
 const INCREMENT: u64 = 1_442_695_040_888_963_407;
 const PRECISION: u32 = 10_000;
-const DAMAGE_STEPS: u32 = 301;
 pub const TIME_SEED: u64 = 202_205_311_459;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,11 +57,6 @@ impl Random {
     pub fn probability(&mut self, probability: f32) -> bool {
         // p = next_bounded(10000) / 10000; success iff probability > p.
         probability > self.next_bounded(PRECISION) as f32 / PRECISION as f32
-    }
-
-    pub fn damage_multiplier(&mut self) -> f32 {
-        // Inclusive 1.0000 .. 1.0300 in steps of 0.0001.
-        1.0 + self.next_bounded(DAMAGE_STEPS) as f32 * DAMAGE_MULTIPLIER_STEP
     }
 }
 

@@ -56,6 +56,11 @@ const ALLOWED: &[(AbilityEffectID, AbilityConditionID, AbilityTarget)] = &[
         AbilityTarget::SelfTarget,
     ),
     (
+        AbilityEffectID::Counter,
+        AbilityConditionID::Incapacitated,
+        AbilityTarget::SelfTarget,
+    ),
+    (
         AbilityEffectID::CounterDisable,
         AbilityConditionID::NormalAttack,
         AbilityTarget::None,
@@ -64,6 +69,11 @@ const ALLOWED: &[(AbilityEffectID, AbilityConditionID, AbilityTarget)] = &[
         AbilityEffectID::Cover,
         AbilityConditionID::AllyHpAtOrBelowThresholdAttacked,
         AbilityTarget::AllySingle,
+    ),
+    (
+        AbilityEffectID::Cover,
+        AbilityConditionID::Attacked,
+        AbilityTarget::SelfTarget,
     ),
     (
         AbilityEffectID::DamageIncrease,
@@ -122,7 +132,7 @@ const ALLOWED: &[(AbilityEffectID, AbilityConditionID, AbilityTarget)] = &[
     ),
     (
         AbilityEffectID::IncapacitatedAllyCountStatCorrection,
-        AbilityConditionID::BattleStart,
+        AbilityConditionID::AllyIncapacitated,
         AbilityTarget::SelfTarget,
     ),
     (

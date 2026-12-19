@@ -9,6 +9,8 @@ pub enum SkillEffectID {
     StatusAbnormality = 2,
     Heal = 3,
     Attack = 4,
+    /// Internal marker for a string-code effect without a wire SkillEffectID.
+    Special,
 }
 impl TryFrom<u32> for SkillEffectID {
     type Error = Error;
@@ -139,6 +141,7 @@ pub enum SkillStatTarget {
     None = 0,
     Attack = 1,
     Defense = 2,
+    AttackDefense = 3,
 }
 impl TryFrom<u32> for SkillStatTarget {
     type Error = Error;
@@ -147,6 +150,7 @@ impl TryFrom<u32> for SkillStatTarget {
             0 => Ok(Self::None),
             1 => Ok(Self::Attack),
             2 => Ok(Self::Defense),
+            3 => Ok(Self::AttackDefense),
             _ => Err(Error::InvalidValue("SkillStatTarget")),
         }
     }
@@ -483,6 +487,7 @@ pub enum AbilityConditionID {
     LethalDamage = 13,
     StatusAbnormalityApplication = 14,
     TargetHpAtOrBelowThresholdNormalAttack = 15,
+    AllyIncapacitated = 16,
 }
 impl TryFrom<u32> for AbilityConditionID {
     type Error = Error;
@@ -504,6 +509,7 @@ impl TryFrom<u32> for AbilityConditionID {
             13 => Ok(Self::LethalDamage),
             14 => Ok(Self::StatusAbnormalityApplication),
             15 => Ok(Self::TargetHpAtOrBelowThresholdNormalAttack),
+            16 => Ok(Self::AllyIncapacitated),
             _ => Err(Error::InvalidValue("AbilityConditionID")),
         }
     }

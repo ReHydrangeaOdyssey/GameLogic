@@ -31,7 +31,14 @@ pub fn use_tactics(
         return Err(Error::TacticsUnavailable);
     }
     let effects = stage_effects(master, context.owned_count)?;
-    activate(master, &effects, active, context.source, context.now)?;
+    activate(
+        master,
+        &effects,
+        active,
+        context.source,
+        context.now,
+        context.owned_count.min(super::MAX_TACTICS_STAGE),
+    )?;
     let seed = dedicated_seed(&effects, random);
     *tp -= state.tp_cost;
     state.available_uses -= 1;

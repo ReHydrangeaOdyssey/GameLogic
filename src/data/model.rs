@@ -20,17 +20,24 @@ pub struct StatusAbnormalityState {
     pub status_id: StatusAbnormalityID,
     pub elapsed_turns: u32,
     pub poison_cycle_turns: u32,
+    pub poison_strength_permille: u32,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkillBattleState {
     pub skill_id: u32,
     pub activation_count: u32,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkillNextAttackDamageState {
+    pub source_skill_id: u32,
+    pub damage_multiplier: f32,
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AbilityBattleState {
     pub ability_id: u32,
     pub activation_count: u32,
     pub activated_this_turn: bool,
+    pub ally_ko_stack_count: u32,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharacterBattle {
@@ -42,6 +49,7 @@ pub struct CharacterBattle {
     pub speed: SpeedRank,
     pub bp: u16,
     pub skill_state: SkillBattleState,
+    pub uf_skill_state: Option<SkillBattleState>,
     pub tactics_ids: Vec<u32>,
     pub ability_states: Vec<AbilityBattleState>,
     pub owner_player_id: u64,
@@ -95,6 +103,8 @@ pub struct TacticsHpRecoveryData {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TacticsActiveEffectState {
     pub tactics_id: u32,
+    pub effect_index: u32,
+    pub stage: u32,
     pub effect_id: TacticsEffectID,
     pub target: TacticsTarget,
     pub effect_value: f32,
@@ -127,6 +137,8 @@ pub struct CharacterMasterData {
     pub speed: SpeedRank,
     pub bp: u16,
     pub skill_ids: Vec<u32>,
+    pub skill1_id: u32,
+    pub skill2_id: u32,
     pub ability_ids: Vec<u32>,
     pub tactics_ids: Vec<u32>,
 }
