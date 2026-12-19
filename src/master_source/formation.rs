@@ -134,6 +134,30 @@ pub fn parse(text: &str) -> Result<BTreeMap<u32, Formation>, String> {
     Ok(result)
 }
 
+pub fn normalize_effect(code: &str) -> Result<String, String> {
+    let Some(effect) = parse_effect(code)? else {
+        return Ok("NONE".into());
+    };
+    let prefix = code
+        .rsplit_once('_')
+        .ok_or("invalid_formation: effect sections")?
+        .0;
+    let tokens = effect
+        .items
+        .iter()
+        .map(|item| {
+            let stat = STAT_CODES
+                .iter()
+                .find(|(_, stat)| *stat == item.stat)
+                .map(|(code, _)| *code)
+                .expect("all Stat variants have a code");
+            let direction = if item.up { "UP" } else { "DOWN" };
+            format!("{stat}{direction}{}", item.level)
+        })
+        .collect::<Vec<_>>();
+    Ok(format!("{prefix}_{}", tokens.join("|")))
+}
+
 fn parse_effect(code: &str) -> Result<Option<Effect>, String> {
     if code == "NONE" {
         return Ok(None);
@@ -175,17 +199,19 @@ fn parse_effect(code: &str) -> Result<Option<Effect>, String> {
     }))
 }
 
+const STAT_CODES: [(&str, Stat); 5] = [
+    ("ATK", Stat::Attack),
+    ("DEF", Stat::Defense),
+    ("SPD", Stat::Speed),
+    ("SKILLRATE", Stat::SkillRate),
+    ("SKILLPOWER", Stat::SkillPower),
+];
+
 fn parse_item(token: &str) -> Result<Item, String> {
-    let (stat, tail) = [
-        ("ATK", Stat::Attack),
-        ("DEF", Stat::Defense),
-        ("SPD", Stat::Speed),
-        ("SKILLRATE", Stat::SkillRate),
-        ("SKILLPOWER", Stat::SkillPower),
-    ]
-    .into_iter()
-    .find_map(|(prefix, stat)| token.strip_prefix(prefix).map(|tail| (stat, tail)))
-    .ok_or("invalid_formation: stat")?;
+    let (stat, tail) = STAT_CODES
+        .into_iter()
+        .find_map(|(prefix, stat)| token.strip_prefix(prefix).map(|tail| (stat, tail)))
+        .ok_or("invalid_formation: stat")?;
     let (up, amount) = if let Some(amount) = tail.strip_prefix("UP") {
         (true, amount)
     } else if let Some(amount) = tail.strip_prefix("DOWN") {

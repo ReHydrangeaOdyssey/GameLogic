@@ -3,6 +3,7 @@ pub mod ability;
 pub mod character;
 pub mod codes;
 pub mod csv;
+pub mod display;
 pub mod formation;
 pub mod item;
 pub mod loadout;
